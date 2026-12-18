@@ -7,10 +7,11 @@ motifs) and tracks, the first kind being a model's accessibility per group of ce
 (a lab notebook, a portal) the same pages and answers to mount under its own access rules.
 """
 
+from .fasta import Fasta
 from .genes import Annotation
 from .motifs import Motif, read_meme, scan
 from .project import Genome, PerBase, Project, Track
 from .store import AccessibilityStore
 from .twobit import TwoBit
 
-__all__ = ["AccessibilityStore", "Annotation", "Genome", "Motif", "PerBase", "Project", "Track", "TwoBit", "read_meme", "scan"]
+__all__ = ["AccessibilityStore", "Annotation", "Fasta", "Genome", "Motif", "PerBase", "Project", "Track", "TwoBit", "read_meme", "scan"]

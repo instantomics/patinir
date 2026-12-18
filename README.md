@@ -34,7 +34,7 @@ The first thing it opens is the positional output of a [ChromatinHD](https://git
 ```bash
 # once per genome: a folder with its sequence, its genes and a motif collection
 mkdir -p genomes/GRCm39 && cd genomes/GRCm39
-curl -O https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.2bit
+curl -O https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.2bit   # or <name>.fa with its .fa.fai
 curl -O https://ftp.ensembl.org/pub/release-110/gtf/mus_musculus/Mus_musculus.GRCm39.110.gtf.gz
 cp <JASPAR or HOCOMOCO in MEME's format> motifs.meme
 patinir genes Mus_musculus.GRCm39.110.gtf.gz genes.npz

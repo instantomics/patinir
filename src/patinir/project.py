@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .fasta import Fasta
 from .genes import Annotation
 from .motifs import Motif, read_meme
 from .store import AccessibilityStore
@@ -22,12 +23,12 @@ class Genome:
 
     name: str
     genes: Annotation | None = None
-    sequence: TwoBit | None = None
+    sequence: TwoBit | Fasta | None = None
     motifs: list[Motif] = field(default_factory=list)
 
     @classmethod
     def from_folder(cls, folder: str | Path, name: str | None = None) -> Genome:
-        """A genome kept as a folder: ``*.2bit`` its sequence, ``genes.npz`` its genes (made here
+        """A genome kept as a folder: ``*.2bit`` its sequence (or ``*.fa`` with its ``.fai``), ``genes.npz`` its genes (made here
         from the folder's ``*.gtf`` or ``*.gtf.gz`` the first time), ``*.meme`` its motifs."""
         return _genome(str(Path(folder).resolve()), name)
 
@@ -65,8 +66,11 @@ def _genome(folder: str, name: str | None) -> Genome:
             except OSError:
                 pass  # a folder that cannot be written: read the GTF again next time
     twobits = sorted(root.glob("*.2bit"))
+    fastas = [f for f in sorted(root.glob("*.fa")) if Path(str(f) + ".fai").exists()]
     if twobits:
         genome.sequence = TwoBit(twobits[0])
+    elif fastas:  # a FASTA with its index, as a lab's genome folder keeps it
+        genome.sequence = Fasta(fastas[0])
     for meme in sorted(root.glob("*.meme")):
         genome.motifs += read_meme(meme)
     return genome

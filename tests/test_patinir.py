@@ -6,7 +6,7 @@ import struct
 import numpy as np
 from fastapi.testclient import TestClient
 
-from patinir import Annotation, Genome, Motif, Project, Track, TwoBit, scan
+from patinir import Annotation, Fasta, Genome, Motif, Project, Track, TwoBit, scan
 from patinir import store as stores
 from patinir.server import create_app
 from patinir.store import AccessibilityStore
@@ -50,6 +50,17 @@ def test_a_stretch_of_a_genome_and_the_motif_sites_in_it(tmp_path):
     assert genome.sequence("chr1", 995, 1017) == letters[995:1017]
     assert genome.sequence("1", 1998, 2007) == letters[1998:2007]  # a name without chr, and no base there
     assert genome.sequence("chr2", 7, 13) == "TAC" + "NNN"  # beyond its end
+
+    # the same genome as a lab keeps it, a FASTA with its index (lines of 60), reads the same
+    with open(tmp_path / "tiny.fa", "w") as fasta, open(tmp_path / "tiny.fa.fai", "w") as index:
+        for name, sequence in {"chr1": letters, "chr2": "ACGTACGTAC"}.items():
+            fasta.write(f">{name}\n")
+            index.write(f"{name}\t{len(sequence)}\t{fasta.tell()}\t60\t61\n")
+            fasta.write("".join(sequence[i:i + 60].lower() + "\n" for i in range(0, len(sequence), 60)))
+    lab = Fasta(tmp_path / "tiny.fa")
+    assert lab.chromosomes == genome.chromosomes
+    for chrom, start, end in [("chr1", 995, 1017), ("1", 1998, 2007), ("chr2", 7, 13), ("chr1", 0, 3000)]:
+        assert lab.sequence(chrom, start, end) == genome.sequence(chrom, start, end)
 
     perfect = np.full((12, 4), 0.001)
     for i, base in enumerate("GGGTATAAAAGG"):
