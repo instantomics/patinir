@@ -640,6 +640,28 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         }
       }
     }
+    // read against the row above: an arrow from that row to this one, as ChromatinHD draws it
+    const from = refId === ABOVE && gi > 0 ? rows.find((r) => r.t === t && r.gi === gi - 1) : undefined;
+    if (from) {
+      const x = tx0 - (narrow ? -9 : 3);
+      const y0 = from.y + TH / 2;
+      const y1 = row.y + TH / 2;
+      ctx.save();
+      ctx.strokeStyle = C.ink;
+      ctx.globalAlpha = 0.75;
+      ctx.lineWidth = 1.2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x, y0);
+      ctx.quadraticCurveTo(x - 13, (y0 + y1) / 2, x, y1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 6.5, y1 - 3);
+      ctx.lineTo(x, y1);
+      ctx.lineTo(x - 1.5, y1 - 7);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // along an axis without steps: a band under the trend, from the axis' low end (top) to its high
