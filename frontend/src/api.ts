@@ -50,6 +50,8 @@ export interface ProjectInfo {
   tracks: TrackInfo[];
   motifs: MotifInfo[];
   start: { gene?: string; motifs?: string[] };
+  /** stretches with a value a base (an importance), shown in the DNA a piece opens out into */
+  per_base?: { title: string; chrom: string; start: number; end: number; tracks: string[] }[];
 }
 export interface Region {
   id: string;

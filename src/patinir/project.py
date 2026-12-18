@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
+
 from .genes import Annotation
 from .motifs import Motif, read_meme
 from .store import AccessibilityStore
@@ -71,6 +73,45 @@ def _genome(folder: str, name: str | None) -> Genome:
 
 
 @dataclass
+class PerBase:
+    """A value a base over a stretch of the genome, a column a track: how much a model says each
+    base counts for something (an importance). Kept as an ``.npz`` of ``chrom``, ``start``
+    (0-based), ``values`` (bases x tracks) and ``names`` (the tracks')."""
+
+    title: str
+    chrom: str
+    start: int
+    values: np.ndarray
+    names: list[str]
+
+    @classmethod
+    def load(cls, path: str | Path, title: str | None = None) -> PerBase:
+        with np.load(path, allow_pickle=False) as z:
+            values = np.asarray(z["values"], dtype=np.float32)
+            return cls(title or (str(z["about"]) if "about" in z.files else Path(path).stem), str(z["chrom"]),
+                       int(z["start"]), values, [str(n) for n in z["names"]])
+
+    @property
+    def end(self) -> int:
+        return self.start + len(self.values)
+
+    @property
+    def strongest(self) -> float:
+        """What a tall letter stands for: nearly the largest value of all (the 99.95th percentile)."""
+        if not hasattr(self, "_strongest"):
+            self._strongest = float(np.percentile(np.abs(self.values), 99.95)) or 1.0
+        return self._strongest
+
+    def piece(self, start: int, end: int) -> np.ndarray:
+        """Bases x tracks of ``[start, end)``; nothing where it has no value."""
+        out = np.zeros((max(0, end - start), self.values.shape[1]), dtype=np.float32)
+        a, b = max(start, self.start), min(end, self.end)
+        if b > a:
+            out[a - start : b - start] = self.values[a - self.start : b - self.start]
+        return out
+
+
+@dataclass
 class Track:
     """One track. ``kind`` ``accessibility``: a model's accessibility per group (``store``),
     the others coloured against the group ``reference`` when the viewer opens."""
@@ -89,6 +130,8 @@ class Project:
     tracks: list[Track] = field(default_factory=list)
     #: what the viewer opens with: ``gene`` and ``motifs`` (names or ids)
     start: dict = field(default_factory=dict)
+    #: values per base, shown in the DNA a piece opens out into
+    per_base: list[PerBase] = field(default_factory=list)
 
     @classmethod
     def from_file(cls, path: str | Path) -> Project:
@@ -118,7 +161,8 @@ class Project:
         ]
         genome = Genome.from_folder(here / spec["genome"]) if spec.get("genome") else Genome(
             tracks[0].store.genome if tracks and tracks[0].store else "")
-        return cls(spec.get("title", path.stem), genome, tracks, spec.get("start", {}))
+        per_base = [PerBase.load(here / b["file"], b.get("title")) for b in spec.get("per_base", [])]
+        return cls(spec.get("title", path.stem), genome, tracks, spec.get("start", {}), per_base)
 
     @classmethod
     def of_store(cls, store: str | Path, genome: str | Path | None = None, title: str | None = None) -> Project:

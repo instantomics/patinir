@@ -81,6 +81,8 @@ def describe(project: Project) -> dict:
         "tracks": tracks,
         "motifs": [{"id": m.id, "name": m.name, "width": m.width} for m in genome.motifs],
         "start": start,
+        "per_base": [{"title": b.title, "chrom": b.chrom, "start": b.start, "end": b.end, "tracks": b.names}
+                     for b in project.per_base],
     }
 
 
@@ -164,6 +166,38 @@ def changes(project: Project, track: str, group: str, reference: str, fold: floa
         raise HTTPException(400, f"{t.label} has the groups {', '.join(ids)}")
     key = ("changes", str(t.store.path), group, reference, round(fold, 3), limit)
     return _SITES.get(key, lambda: t.store.changes(group, reference, fold=fold, limit=limit))
+
+
+def _per_base(project: Project, chrom: str, start: int, end: int):
+    from .twobit import alias
+
+    return next((b for b in project.per_base if alias(chrom, {b.chrom}) == b.chrom and b.end > start and b.start < end), None)
+
+
+def bases(project: Project, chrom: str, start: int, end: int) -> dict:
+    """The values per base of a short piece: a row a track, float32 as base64, and what a tall
+    letter stands for (``strongest``)."""
+    if end - start > 2000:
+        raise HTTPException(400, "Values per base: at most 2,000 bp at a time")
+    b = _per_base(project, chrom, start, end)
+    if b is None:
+        return {"title": "", "strongest": 1.0, "largest": 1.0, "tracks": []}
+    values = b.piece(start, end)
+    return {"title": b.title, "strongest": b.strongest, "largest": float(np.abs(b.values).max()) or 1.0,
+            "tracks": [{"label": name, "values": _b64(values[:, i], "<f4")} for i, name in enumerate(b.names)]}
+
+
+def bases_overview(project: Project, chrom: str, start: int, end: int, bins: int) -> dict:
+    """Where the bases that count are, for a drawing ``bins`` wide: per bin the largest value of
+    the first track, 0 to 255 of ``strongest``."""
+    b = _per_base(project, chrom, start, end)
+    bins = max(10, min(bins, 8000))
+    if b is None:
+        return {"bins": 0, "values": ""}
+    values = np.abs(b.piece(start, end)[:, 0])
+    edges = np.linspace(0, len(values), bins + 1).astype(int)
+    most = np.maximum.reduceat(values, np.minimum(edges[:-1], len(values) - 1)) if len(values) else np.zeros(bins)
+    return {"bins": bins, "values": _b64(np.clip(most / b.strongest * 255, 0, 255), "u1")}
 
 
 def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p: float = 1e-4, keep: bool = True) -> dict:
@@ -258,6 +292,14 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
             found = sites(project, chrom, start, end, [m.id for m in project.genome.motifs], keep=False)
             return {ident: m for ident, m in found.items() if m["starts"]}
         return sites(project, chrom, start, end, [i for i in ids.split(",") if i][:40])
+
+    @router.get("/api/bases")
+    def get_bases(chrom: str, start: int, end: int, project: Project = ProjectDep) -> dict:
+        return bases(project, chrom, start, end)
+
+    @router.get("/api/bases/overview")
+    def get_bases_overview(chrom: str, start: int, end: int, bins: int = 2000, project: Project = ProjectDep) -> dict:
+        return bases_overview(project, chrom, start, end, bins)
 
     @router.get("/api/sequence")
     def get_sequence(chrom: str, start: int, end: int, project: Project = ProjectDep) -> dict:

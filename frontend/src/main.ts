@@ -39,7 +39,7 @@ let opening = 0;
 const asked = new WeakMap<Field, number>(); // the width of the view a field was read for
 const scene: Scene = {
   extent: [-100000, 100000], window: [-100000, 100000], tracks: [], genes: [], genesNote: "", motifs: [],
-  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], piece: null, pieceBases: 100,
+  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], piece: null, pieceBases: 100, importance: null,
 };
 
 // ---- the address: what is shown, after the # ------------------------------------------
@@ -167,7 +167,7 @@ function sitesOf(id: string, out: SitesOut): Sites {
     lo: Math.min(...scores, Infinity), hi: Math.max(...scores, -Infinity),
   };
 }
-let held = { genes: [0, 0] as [number, number], motifs: [0, 0] as [number, number], ids: "" };
+let held = { genes: [0, 0] as [number, number], motifs: [0, 0] as [number, number], ids: "", imp: [0, 0] as [number, number] };
 let aroundTimer = 0;
 function around(): void {
   if (!locus) return;
@@ -188,7 +188,12 @@ function around(): void {
   }
   const needGenes = wantGenes && (held.genes[0] > a || held.genes[1] < b);
   const needMotifs = wantMotifs && (held.motifs[0] > a || held.motifs[1] < b || held.ids !== chosen.join(","));
-  if (!needGenes && !needMotifs) return;
+  // values per base (an importance): where they are, for the stretch in view
+  const [va, vb] = stretch(a, b);
+  const wantImp = (project.per_base ?? []).some((p) => p.chrom === here.chrom && p.end > va && p.start < vb);
+  if (!wantImp) scene.importance = null;
+  const needImp = wantImp && (held.imp[0] > a || held.imp[1] < b || !scene.importance || width < (scene.importance.r1 - scene.importance.r0) / 4);
+  if (!needGenes && !needMotifs && !needImp) return;
   window.clearTimeout(aroundTimer);
   aroundTimer = window.setTimeout(() => {
     const r0 = Math.max(scene.extent[0], a - width / 2);
@@ -205,6 +210,18 @@ function around(): void {
         });
         request();
       }, () => undefined);
+    if (needImp) {
+      const columns = Math.round((layout ? layout.tx1 - layout.tx0 : 1000) * (window.devicePixelRatio || 1) * 2);
+      get<{ bins: number; values: string }>("bases/overview", { chrom: here.chrom, start: g0, end: g1, bins: columns }).then((o) => {
+        if (locus !== here) return;
+        held.imp = [r0, r1];
+        const bin = atob(o.values);
+        const values = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) values[i] = bin.charCodeAt(here.strand === 1 ? i : bin.length - 1 - i);
+        scene.importance = o.bins ? { r0, r1, values } : null;
+        request();
+      }, () => undefined);
+    }
     if (needMotifs) {
       const ids = chosen.join(",");
       get<Record<string, SitesOut>>("motifs", { chrom: here.chrom, start: g0, end: g1, ids }).then((found) => {
@@ -219,7 +236,10 @@ function around(): void {
 }
 // ---- the DNA of a piece, in a panel of its own under the tracks ---------------------------
 const PAIR: Record<string, string> = { A: "T", C: "G", G: "C", T: "A", N: "N" };
-let piece: { key: string; r0: number; text: string; sites: { id: string; name: string; width: number; at: number[] }[] } | null = null;
+let piece: {
+  key: string; r0: number; text: string; sites: { id: string; name: string; width: number; at: number[] }[];
+  imp: { title: string; strongest: number; largest: number; tracks: { label: string; values: Float32Array }[] } | null;
+} | null = null;
 let everyMotif = false; // in the DNA: every motif with a site there, or only those shown in the tracks
 let pieceTimer = 0;
 function pieceBases(): number {
@@ -245,12 +265,20 @@ function dna(): void {
       Promise.all([
         get<{ start: number; sequence: string }>("sequence", { chrom: here.chrom, start: g0, end: g0 + n }),
         get<Record<string, SitesOut>>("motifs", { chrom: here.chrom, start: g0, end: g0 + n, ids: "*" }),
-      ]).then(([s, found]) => {
+        get<{ title: string; strongest: number; largest: number; tracks: { label: string; values: string }[] }>("bases", { chrom: here.chrom, start: g0, end: g0 + n }),
+      ]).then(([s, found, per]) => {
         if (locus !== here) return;
         const text = here.strand === 1 ? s.sequence : s.sequence.split("").reverse().map((c) => PAIR[c] ?? "N").join("");
         const sites = Object.entries(found).map(([id, m]) => ({ id, name: m.name, width: m.width, at: m.starts.map((g) => toAxis(g, g + m.width)[0]) }))
           .sort((a, b) => Math.min(...a.at) - Math.min(...b.at));
-        piece = { key, r0, text, sites };
+        // a value a base, in the order the bases are shown
+        const imp = per.tracks.length
+          ? { title: per.title, strongest: per.strongest, largest: per.largest, tracks: per.tracks.map((t) => {
+              const values = floats(t.values);
+              return { label: t.label, values: here.strand === 1 ? values : values.reverse() };
+            }) }
+          : null;
+        piece = { key, r0, text, sites, imp };
         paint();
       }, () => undefined);
     }, 60);
@@ -278,7 +306,9 @@ function paint(): void {
   more.textContent = everyMotif ? "Only the motifs shown above" : `${others} other motif${others === 1 ? "" : "s"} with a site here`;
   const RH = 18;
   const top = 22;
-  const H = top + 26 + Math.max(1, rows.length) * RH + 4;
+  const imp = ready?.imp ?? null;
+  const IH = 38;
+  const H = top + 26 + (imp ? 18 + imp.tracks.length * IH : 0) + Math.max(1, rows.length) * RH + 4;
   const dpr = window.devicePixelRatio || 1;
   c.width = Math.round(W * dpr);
   c.height = Math.round(H * dpr);
@@ -330,6 +360,55 @@ function paint(): void {
   }
   x.textAlign = "left";
   let y = top + 26;
+  if (imp) {
+    // how much each base counts: its letter as tall as that, upside down under the line when it
+    // counts against; the tallest letter of the piece fills the row, unless the piece counts for little
+    let tallest = imp.strongest * 0.12;
+    for (const t of imp.tracks) for (const value of t.values) tallest = Math.max(tallest, Math.abs(value));
+    x.font = `400 11px ${sans}`;
+    x.fillStyle = v("--ink-3");
+    x.fillText(`${imp.title} · tallest letter here: ${Math.round((tallest / imp.largest) * 100)}% of the strongest base`, G + 2, y + 11);
+    y += 18;
+    for (const t of imp.tracks) {
+      const mid = y + (IH - 2) * 0.62;
+      x.fillStyle = v("--well");
+      x.fillRect(G, y, W - G, IH - 2);
+      x.fillStyle = v("--ink-3");
+      x.globalAlpha = 0.45;
+      x.fillRect(G, Math.round(mid), W - G, 1);
+      x.globalAlpha = 1;
+      x.textAlign = "center";
+      x.font = `700 14px ${mono}`;
+      for (let i = 0; i < n; i++) {
+        const height = ((t.values[i] ?? 0) / tallest) * (IH - 2) * 0.58;
+        if (Math.abs(height) < 0.7) continue;
+        const letter = ready!.text[i];
+        x.save();
+        x.translate(G + i * cw + cw / 2 - 0.5, mid);
+        x.scale(Math.min(1, cw / 9), height / 10);
+        x.fillStyle = BASE[letter] ?? v("--ink-3");
+        x.fillText(letter, 0, 0);
+        x.restore();
+      }
+      x.textAlign = "left";
+      if (!narrow) {
+        x.font = `400 10.5px ${sans}`;
+        x.fillStyle = v("--ink-2");
+        const words_ = t.label.split(" ");
+        let line = "";
+        let ly = y + 13;
+        for (const word of words_) {
+          if (line && x.measureText(`${line} ${word}`).width > G - 12) {
+            x.fillText(line, 0, ly);
+            ly += 12;
+            line = word;
+          } else line = line ? `${line} ${word}` : word;
+        }
+        if (line) x.fillText(line, 0, ly);
+      }
+      y += IH;
+    }
+  }
   if (!rows.length) {
     x.font = `400 11px ${sans}`;
     x.fillStyle = v("--ink-3");
@@ -377,7 +456,8 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     scene.windows = [found.window];
     scene.u0 = 0;
     scene.u1 = total();
-    held = { genes: [0, 0], motifs: [0, 0], ids: "" };
+    held = { genes: [0, 0], motifs: [0, 0], ids: "", imp: [0, 0] };
+    scene.importance = null;
     const at = spot ? ([onAxis(spot[0]), onAxis(spot[1])].sort((a, b) => a - b) as [number, number]) : view;
     [scene.v0, scene.v1] = at ?? found.window;
     note.hidden = scene.tracks.length > 0;

@@ -22,7 +22,9 @@ The first thing it opens is the positional output of a [ChromatinHD](https://git
 - **Genes** (each one's canonical transcript, exons and coding parts) and **motif sites** (scanned
   when a stretch is looked at, from any motif file in MEME's format).
 - **The DNA of a piece**: click a place and it opens out below the tracks, as the stretches open
-  out of the genes: its bases and every motif with a site on them.
+  out of the genes: its bases and every motif with a site on them, and, where the project has
+  a table of values per base (an importance from AlphaGenome or another model), each base's
+  letter as tall as it counts; a row in the tracks shows where such bases are.
 - **Along the chromosome** around a gene, or **only its open stretches** side by side, as
   ChromatinHD's own figures do; both zoom and move.
 - Several models at once: each is a track with its own groups and its own scale.
@@ -59,6 +61,10 @@ reference = "CTL"            # the group the others are coloured against
 [start]
 gene = "Dll4"
 motifs = ["LHX2", "GATA4"]
+
+[[per_base]]                 # values per base: an .npz of chrom, start, values (bases x tracks), names
+file = "importance/Wnt2.npz"
+title = "AlphaGenome: how much each base counts for Wnt2's expression"
 ```
 
 A place in the viewer is its address: `#gene=Dll4&view=-12000,8000&mode=open&motifs=MA0700.3`.

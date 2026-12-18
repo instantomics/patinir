@@ -71,6 +71,8 @@ export interface Scene {
   /** the middle of the piece whose DNA is shown under the tracks, and how many bases that is */
   piece: number | null;
   pieceBases: number;
+  /** where the bases that count are, over a stretch of the axis: 0 to 255 a bin */
+  importance: { r0: number; r1: number; values: Uint8Array } | null;
 }
 export interface Seg {
   a: number;
@@ -338,6 +340,8 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   if (cfgRow) y += 24;
   const motifRows = scene.motifs.map((m, i) => ({ m, y: y + i * MH, h: MH - 4 }));
   y += scene.motifs.length * MH;
+  const impY = scene.importance ? y : -1;
+  if (scene.importance) y += MH;
   const segax = { y: y + 2 };
   if (open) y += 20;
   // a chosen piece opens out into its DNA below, as the stretches open out of the genes
@@ -709,6 +713,34 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.font = F(400, 11);
     ctx.fillStyle = C.ink3;
     ctx.fillText(scene.motifsNote, Math.max(tx0 + 4, 96), cfgY + 15);
+  }
+
+  // where the bases that count are: a row to click from
+  if (scene.importance && impY >= 0) {
+    const imp = scene.importance;
+    const n = imp.values.length;
+    for (const s of segs) {
+      ctx.fillStyle = C.well;
+      ctx.fillRect(s.x0, impY, s.x1 - s.x0, MH - 4);
+      const cols = Math.max(1, Math.round((s.x1 - s.x0) * dpr));
+      ctx.fillStyle = C.ink;
+      for (let k = 0; k < cols; k++) {
+        const a = Math.floor(((s.a + ((s.b - s.a) * k) / cols - imp.r0) / (imp.r1 - imp.r0)) * n);
+        const b = Math.floor(((s.a + ((s.b - s.a) * (k + 1)) / cols - imp.r0) / (imp.r1 - imp.r0)) * n);
+        let most = 0;
+        for (let i = Math.max(0, a); i <= Math.min(n - 1, b); i++) if (imp.values[i] > most) most = imp.values[i];
+        if (most < 20) continue;
+        ctx.globalAlpha = Math.min(1, most / 180);
+        ctx.fillRect(s.x0 + k * inv, impY + 1, inv * 1.5, MH - 6);
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (narrow) halo("Importance", tx0 + 6, impY + MH - 6, FM(10), C.ink2);
+    else {
+      ctx.font = FM(11);
+      ctx.fillStyle = C.ink2;
+      ctx.fillText("Importance", 0, impY + MH - 6);
+    }
   }
 
   // under the stretches: where each one lies

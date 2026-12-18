@@ -9,8 +9,8 @@ motifs) and tracks, the first kind being a model's accessibility per group of ce
 
 from .genes import Annotation
 from .motifs import Motif, read_meme, scan
-from .project import Genome, Project, Track
+from .project import Genome, PerBase, Project, Track
 from .store import AccessibilityStore
 from .twobit import TwoBit
 
-__all__ = ["AccessibilityStore", "Annotation", "Genome", "Motif", "Project", "Track", "TwoBit", "read_meme", "scan"]
+__all__ = ["AccessibilityStore", "Annotation", "Genome", "Motif", "PerBase", "Project", "Track", "TwoBit", "read_meme", "scan"]
