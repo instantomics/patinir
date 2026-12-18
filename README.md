@@ -10,8 +10,8 @@ The first thing it opens is the positional output of a [ChromatinHD](https://git
 ## What it shows
 
 - **The change**, a row a group: where it is more open (red) or less open (blue) than the group
-  you compare it with, full colour at 2-fold, on a quiet landscape; a strip under each row
-  shows where it changes at any zoom.
+  you compare it with: the difference filled in full colour (at 2-fold), the landscape itself
+  a pale shape and a hairline.
 - **Along the whole chromosome**: from one gene's surroundings out to the chromosome and back,
   read at the zoom that fits (a few milliseconds a look).
 - **The largest changes in the genome**, as a list to jump from: you need not know the gene

@@ -6,8 +6,8 @@
  * the whole chromosome.
  *
  * What matters in a row is the **change**: where a group is more or less open than the group it
- * is compared with. The change carries the colour and the weight (the filled difference, and a
- * strip under the row that shows it at any zoom); the landscape itself is drawn quietly.
+ * is compared with. The filled difference carries the colour and the weight; the landscape
+ * itself is a pale shape and a hairline.
  */
 import type { TrackInfo } from "./api";
 
@@ -268,7 +268,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const ramp: string[] = [];
   for (let i = 0; i <= 64; i++) {
     const t = i / 32 - 1;
-    ramp.push(Math.abs(t) < 0.07 ? C.well : mix(well, t < 0 ? lo : hi, 0.4 + 0.6 * Math.abs(t)));
+    ramp.push(Math.abs(t) < 0.05 ? C.well : mix(well, t < 0 ? lo : hi, 0.55 + 0.45 * Math.abs(t)));
   }
 
   const narrow = W < 560;
@@ -283,7 +283,6 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const perBase = (tx1 - tx0) / (scene.v1 - scene.v0);
   const showBases = !open && !!scene.bases && perBase >= 2;
   const TH = narrow ? 62 : 72;
-  const STRIP = 8;
   const MH = 17;
   const several = scene.tracks.length > 1;
   const showGenes = scene.genes.length > 0 || !!scene.genesNote;
@@ -307,7 +306,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     t.info.groups.forEach((g, gi) => {
       const isRef = g.id === scene.ref[t.info.id];
       rows.push({ t, gi, y, isRef });
-      y += TH + (isRef ? 0 : STRIP + 2) + 8;
+      y += TH + 8;
     });
     y += 2;
   }
@@ -508,14 +507,13 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     for (const s of segs) {
       ctx.fillStyle = C.well;
       ctx.fillRect(s.x0, row.y, s.x1 - s.x0, TH);
-      if (!isRef) ctx.fillRect(s.x0, base + 2, s.x1 - s.x0, STRIP);
       if (!f) continue;
       const cols = Math.max(1, Math.round((s.x1 - s.x0) * dpr));
       const c = columns(f, s, cols, f.values[gi], refValues(f, t.info, refId));
       clip(s.x0, row.y, s.x1 - s.x0, TH, () => {
         // the landscape, quiet: what the compared group has, pale; this group's own, a thin line
         ctx.fillStyle = C.ink;
-        ctx.globalAlpha = isRef ? 0.2 : 0.1;
+        ctx.globalAlpha = isRef ? 0.14 : 0.07;
         for (let k = 0; k < cols; k++) {
           if (!c.has[k]) continue;
           const yr = Y(c.r[k]);
@@ -539,8 +537,8 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
           }
         }
         ctx.strokeStyle = C.ink;
-        ctx.globalAlpha = isRef ? 0.75 : 0.5;
-        ctx.lineWidth = 0.75;
+        ctx.globalAlpha = isRef ? 0.45 : 0.3;
+        ctx.lineWidth = 0.5;
         ctx.lineJoin = "round";
         ctx.beginPath();
         let pen = false;
@@ -573,23 +571,6 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       });
-      if (!isRef) {
-        // the strip: where this group changes, at any zoom (a place stays three pixels wide)
-        const reachCols = Math.max(1, Math.round(dpr));
-        const strip = new Uint8Array(cols).fill(32);
-        for (let k = 0; k < cols; k++) {
-          if (!c.has[k] || Math.max(c.cv[k], c.cr[k]) < 0.06 * ymax) continue;
-          const idx = rampIndex(c.cv[k], c.cr[k]);
-          if (Math.abs(idx - 32) < 9) continue;
-          for (let j = Math.max(0, k - reachCols); j <= Math.min(cols - 1, k + reachCols); j++)
-            if (Math.abs(idx - 32) > Math.abs(strip[j] - 32)) strip[j] = idx;
-        }
-        for (let k = 0; k < cols; k++) {
-          if (strip[k] === 32) continue;
-          ctx.fillStyle = ramp[strip[k]];
-          ctx.fillRect(s.x0 + k * inv, base + 2, inv * 1.5, STRIP);
-        }
-      }
     }
     ctx.font = FM(10);
     ctx.fillStyle = C.ink3;
