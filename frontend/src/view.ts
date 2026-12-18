@@ -420,6 +420,12 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   // in the stretches view: the stretches as bands over the genes, joined to their tracks below
   if (open) {
     ctx.fillStyle = C.ink;
+    // every stretch, faintly: also the ones scrolled out of view, so where one is shows on top
+    ctx.globalAlpha = 0.045;
+    for (const r of scene.windows) {
+      const xa = X(top, r[0]);
+      ctx.fillRect(xa, ruler.h, Math.max(X(top, r[1]) - xa, 1), rib.y - ruler.h);
+    }
     ctx.globalAlpha = 0.07;
     for (const s of segs) {
       const xa = X(top, s.a);
