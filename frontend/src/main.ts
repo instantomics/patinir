@@ -40,7 +40,7 @@ let sequence: { g0: number; g1: number; text: string } | null = null;
 const asked = new WeakMap<Field, number>(); // the width of the view a field was read for
 const scene: Scene = {
   extent: [-100000, 100000], window: [-100000, 100000], tracks: [], genes: [], genesNote: "", motifs: [],
-  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, hover: null, windows: [], bases: null,
+  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], bases: null,
 };
 
 // ---- the address: what is shown, after the # ------------------------------------------
@@ -227,11 +227,19 @@ function place(): void {
     : { rel0: locus.tss - sequence.g1, text: sequence.text.split("").reverse().map((c) => PAIR[c] ?? "N").join("") };
 }
 function bases(): void {
-  if (!locus || !project.genome.sequence || scene.mode !== "whole" || scene.v1 - scene.v0 > 1500) {
+  const [v0, v1] = view();
+  let a = scene.v0;
+  let b = scene.v1;
+  if (scene.mode === "open") {
+    // what is in view of the stretches; too far apart for one read of the sequence: none
+    a = Math.min(...(layout?.segs ?? []).map((s) => s.a), Infinity);
+    b = Math.max(...(layout?.segs ?? []).map((s) => s.b), -Infinity);
+  }
+  if (!locus || !project.genome.sequence || v1 - v0 > 1500 || !(b - a <= 15000)) {
     scene.bases = null;
     return;
   }
-  const [g0, g1] = stretch(scene.v0, scene.v1);
+  const [g0, g1] = stretch(a, b);
   if (sequence && sequence.g0 <= g0 && sequence.g1 >= g1) {
     if (!scene.bases) place();
     return;
@@ -269,6 +277,8 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     scene.motifs = [];
     scene.bases = null;
     scene.windows = [found.window];
+    scene.u0 = 0;
+    scene.u1 = total();
     sequence = null;
     held = { genes: [0, 0], motifs: [0, 0], ids: "" };
     const at = spot ? ([onAxis(spot[0]), onAxis(spot[1])].sort((a, b) => a - b) as [number, number]) : view;
@@ -286,6 +296,8 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
         if (locus !== here) return;
         t.own = f;
         scene.windows = openWindows(scene);
+        scene.u0 = 0;
+        scene.u1 = total();
         words();
         request();
       }, () => undefined);
@@ -305,8 +317,12 @@ function request(): void {
     if (!locus) return;
     fields();
     around();
-    bases();
     layout = draw(cv, stage, scene);
+    if (layout) $("motif-btn").style.top = `${layout.cfgY}px`;
+    // the bases go by what was just drawn (which stretches are in view): once more when they changed
+    const had = scene.bases;
+    bases();
+    if (scene.bases !== had) request();
   });
 }
 function refLabel(trackId: string): string {
@@ -329,26 +345,47 @@ function words(): void {
   }
   const first = scene.tracks[0];
   $("legend-less").textContent = first ? `less open than ${refLabel(first.info.id)}` : "less open";
-  const width = scene.v1 - scene.v0;
+  const [w0, w1] = view();
+  const width = w1 - w0;
   const step = width >= 2e6 ? 100000 : width >= 20000 ? 1000 : width >= 2000 ? 100 : 10;
   if (scene.mode === "whole") {
     $("readout").textContent = `${dist(scene.v0, step)} to ${dist(scene.v1, step)} · ${length(width)}`;
     $("hint").textContent = "Scroll over the tracks to zoom, drag to move along the chromosome, double-click to zoom in. With the keyboard: arrows, + and −, 0 for the gene's surroundings.";
   } else {
-    let total = 0;
-    for (const r of scene.windows) total += r[1] - r[0];
-    $("readout").textContent = `${scene.windows.length} open stretches · ${(total / 1000).toFixed(1)} of ${Math.round((scene.window[1] - scene.window[0]) / 1000)} kb`;
-    $("hint").textContent = "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Click a stretch to look at it on the chromosome.";
+    const all = total();
+    $("readout").textContent = width < all - 1
+      ? `${scene.windows.length} open stretches · ${length(width)} of their ${length(all)}`
+      : `${scene.windows.length} open stretches · ${(all / 1000).toFixed(1)} of ${Math.round((scene.window[1] - scene.window[0]) / 1000)} kb`;
+    $("hint").textContent = "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Zoom and move here as on the chromosome, down to the bases.";
   }
-  $<HTMLButtonElement>("zin").disabled = scene.mode !== "whole" || width <= MINSPAN;
-  $<HTMLButtonElement>("zout").disabled = scene.mode !== "whole" || width >= scene.extent[1] - scene.extent[0];
-  $<HTMLButtonElement>("zall").disabled = scene.mode !== "whole" || (scene.v0 === scene.window[0] && scene.v1 === scene.window[1]);
+  const open_ = scene.mode === "open";
+  $<HTMLButtonElement>("zin").disabled = width <= MINSPAN;
+  $<HTMLButtonElement>("zout").disabled = width >= (open_ ? total() : scene.extent[1] - scene.extent[0]) - 1;
+  $<HTMLButtonElement>("zall").disabled = open_ ? width >= total() - 1 : scene.v0 === scene.window[0] && scene.v1 === scene.window[1];
+  $("zall").textContent = open_ ? "All stretches" : "The gene";
   for (const el of Array.from($("mode").children) as HTMLElement[]) el.setAttribute("aria-pressed", String(el.dataset.mode === scene.mode));
   cv.classList.toggle("pick", scene.mode === "open");
   remember();
 }
+/** The open stretches laid end to end: how long they are together. */
+function total(): number {
+  let t = 0;
+  for (const r of scene.windows) t += r[1] - r[0];
+  return t || 1;
+}
+/** What is in view: positions on the chromosome, or along the open stretches laid end to end. */
+function view(): [number, number] {
+  return scene.mode === "open" ? [scene.u0, scene.u1] : [scene.v0, scene.v1];
+}
+/** Where on that axis a place of the drawing is. */
+function axisAt(x: number): number {
+  const segs = layout!.segs;
+  let best = segs[0];
+  for (const s of segs) if (x >= s.x0) best = s;
+  return best.u + P(best, Math.max(best.x0, Math.min(best.x1, x))) - best.a;
+}
 function setView(a: number, b: number): void {
-  const [e0, e1] = scene.extent;
+  const [e0, e1] = scene.mode === "open" ? [0, total()] : scene.extent;
   const width = Math.max(MINSPAN, Math.min(e1 - e0, b - a));
   const mid = (a + b) / 2;
   a = mid - width / 2;
@@ -361,15 +398,15 @@ function setView(a: number, b: number): void {
     a -= b - e1;
     b = e1;
   }
-  scene.v0 = a;
-  scene.v1 = b;
+  if (scene.mode === "open") [scene.u0, scene.u1] = [a, b];
+  else [scene.v0, scene.v1] = [a, b];
   words();
   request();
 }
 function zoom(factor: number, centre?: number): void {
-  if (scene.mode !== "whole") return;
-  const c = centre ?? (scene.v0 + scene.v1) / 2;
-  setView(c - (c - scene.v0) * factor, c + (scene.v1 - c) * factor);
+  const [v0, v1] = view();
+  const c = centre ?? (v0 + v1) / 2;
+  setView(c - (c - v0) * factor, c + (v1 - c) * factor);
 }
 
 // ---- controls ---------------------------------------------------------------------------
@@ -612,7 +649,7 @@ function showTip(x: number, y: number): void {
 }
 const points: Record<number, { x: number; y: number }> = {};
 let drag: { x: number; v0: number; v1: number } | null = null;
-let pinch: { d: number; v0: number; v1: number; mid: number } | null = null;
+let pinch: { d: number; v0: number; v1: number; c: number } | null = null;
 let moved = false;
 const local = (e: PointerEvent | MouseEvent | WheelEvent) => {
   const b = cv.getBoundingClientRect();
@@ -628,12 +665,13 @@ cv.addEventListener("pointerdown", (e) => {
     /* fine */
   }
   const ids = Object.keys(points).map(Number);
-  if (ids.length === 2 && scene.mode === "whole") {
+  const [v0, v1] = view();
+  if (ids.length === 2 && layout?.segs.length) {
     const a = points[ids[0]];
     const b = points[ids[1]];
-    pinch = { d: Math.abs(a.x - b.x) || 1, v0: scene.v0, v1: scene.v1, mid: (a.x + b.x) / 2 };
+    pinch = { d: Math.abs(a.x - b.x) || 1, v0, v1, c: axisAt((a.x + b.x) / 2) };
     drag = null;
-  } else if (scene.mode === "whole") drag = { x: q.x, v0: scene.v0, v1: scene.v1 };
+  } else drag = { x: q.x, v0, v1 };
 });
 cv.addEventListener("pointermove", (e) => {
   const q = local(e);
@@ -642,7 +680,7 @@ cv.addEventListener("pointermove", (e) => {
     const ids = Object.keys(points).map(Number);
     if (ids.length < 2) return;
     const f = pinch.d / (Math.abs(points[ids[0]].x - points[ids[1]].x) || 1);
-    const c = P({ a: pinch.v0, b: pinch.v1, x0: layout.tx0, x1: layout.tx1 }, pinch.mid);
+    const c = pinch.c;
     tip.hidden = true;
     scene.hover = null;
     setView(c - (c - pinch.v0) * f, c + (pinch.v1 - c) * f);
@@ -663,19 +701,8 @@ cv.addEventListener("pointermove", (e) => {
   if (e.pointerType !== "touch" || !drag) showTip(q.x, q.y);
 });
 function up(e: PointerEvent): void {
-  const q = points[e.pointerId];
   delete points[e.pointerId];
   cv.classList.remove("grab");
-  if (scene.mode === "open" && q && !moved && e.type === "pointerup") {
-    const hit = locate(q.x);
-    if (hit) {
-      const pad = Math.max(300, (hit.s.b - hit.s.a) * 0.25);
-      scene.mode = "whole";
-      scene.hover = null;
-      tip.hidden = true;
-      setView(hit.s.a - pad, hit.s.b + pad);
-    }
-  }
   drag = null;
   if (Object.keys(points).length < 2) pinch = null;
 }
@@ -687,33 +714,54 @@ cv.addEventListener("pointerleave", () => {
   request();
 });
 cv.addEventListener("wheel", (e) => {
-  if (scene.mode !== "whole" || !layout) return;
+  if (!layout?.segs.length) return;
   e.preventDefault();
   const q = local(e);
   const s = layout.segs[0];
+  const [v0, v1] = view();
   if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
     const bp = (e.deltaX * (s.b - s.a)) / (s.x1 - s.x0);
-    setView(scene.v0 + bp, scene.v1 + bp);
-  } else zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004), P(s, Math.max(s.x0, Math.min(s.x1, q.x))));
+    setView(v0 + bp, v1 + bp);
+  } else zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004), axisAt(q.x));
   showTip(q.x, q.y);
 }, { passive: false });
 cv.addEventListener("dblclick", (e) => {
-  if (scene.mode === "whole" && layout) zoom(0.4, P(layout.segs[0], local(e).x));
+  if (layout?.segs.length) zoom(0.4, axisAt(local(e).x));
 });
 cv.addEventListener("keydown", (e) => {
-  if (scene.mode !== "whole") return;
-  const width = scene.v1 - scene.v0;
-  if (e.key === "ArrowLeft") setView(scene.v0 - width * 0.15, scene.v1 - width * 0.15);
-  else if (e.key === "ArrowRight") setView(scene.v0 + width * 0.15, scene.v1 + width * 0.15);
+  const [v0, v1] = view();
+  const width = v1 - v0;
+  if (e.key === "ArrowLeft") setView(v0 - width * 0.15, v1 - width * 0.15);
+  else if (e.key === "ArrowRight") setView(v0 + width * 0.15, v1 + width * 0.15);
   else if (e.key === "+" || e.key === "=") zoom(0.6);
   else if (e.key === "-" || e.key === "_") zoom(1 / 0.6);
-  else if (e.key === "0") setView(scene.window[0], scene.window[1]);
+  else if (e.key === "0") home();
   else return;
   e.preventDefault();
 });
 $("zin").onclick = () => zoom(0.5);
 $("zout").onclick = () => zoom(2);
-$("zall").onclick = () => setView(scene.window[0], scene.window[1]);
+const home = () => (scene.mode === "open" ? setView(0, total()) : setView(scene.window[0], scene.window[1]));
+$("zall").onclick = home;
+// the motifs' panel: what is shown, and a box to add one
+const shut = () => {
+  $("motif-panel").hidden = true;
+  $("motif-btn").setAttribute("aria-expanded", "false");
+};
+$("motif-btn").onclick = () => {
+  const panel = $("motif-panel");
+  if (!panel.hidden) return shut();
+  panel.style.top = `${(layout?.cfgY ?? 0) + 28}px`;
+  panel.hidden = false;
+  $("motif-btn").setAttribute("aria-expanded", "true");
+  $<HTMLInputElement>("motif").focus();
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") shut();
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!(e.target as HTMLElement).closest?.("#motif-panel, #motif-btn")) shut();
+});
 for (const el of Array.from($("mode").children) as HTMLElement[])
   el.onclick = () => {
     scene.mode = el.dataset.mode as Scene["mode"];
@@ -737,7 +785,6 @@ async function start(): Promise<void> {
     return;
   }
   document.title = `${project.title} · patinir`;
-  $("zall").textContent = "The gene";
   for (const t of project.tracks) scene.ref[t.id] = t.reference;
   for (const pair of (want.get("ref") ?? "").split(";")) {
     const [track, group] = pair.split(":");
@@ -750,7 +797,7 @@ async function start(): Promise<void> {
   chosen = [...new Set(first.map((name) => byName(name)?.id).filter((id): id is string => !!id))];
   references();
   motifChips();
-  $("motif-bar").hidden = !project.genome.sequence || !project.motifs.length;
+  $("motif-btn").hidden = !project.genome.sequence || !project.motifs.length;
 
   finder<Found>(
     $<HTMLInputElement>("gene"), $("gene-menu"),

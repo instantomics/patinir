@@ -18,8 +18,8 @@ The first thing it opens is the positional output of a [ChromatinHD](https://git
   beforehand.
 - **Genes** (each one's canonical transcript, exons and coding parts), **motif sites** (scanned
   when a stretch is looked at, from any motif file in MEME's format) and, close up, the **bases**.
-- **The whole window** around a gene, to zoom and move in, or **only its open stretches** side
-  by side, as ChromatinHD's own figures do.
+- **Along the chromosome** around a gene, or **only its open stretches** side by side, as
+  ChromatinHD's own figures do; both zoom and move, down to the single bases.
 - Several models at once: each is a track with its own groups and its own scale.
 
 ## From a ChromatinHD model to the viewer

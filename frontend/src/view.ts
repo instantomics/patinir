@@ -63,6 +63,9 @@ export interface Scene {
   mode: "whole" | "open";
   v0: number;
   v1: number;
+  /** in the stretches view: what is in view, counted along the open stretches laid end to end */
+  u0: number;
+  u1: number;
   hover: number | null;
   windows: [number, number][];
   bases: { rel0: number; text: string } | null;
@@ -72,6 +75,8 @@ export interface Seg {
   b: number;
   x0: number;
   x1: number;
+  /** where its left end lies on the axis that is zoomed and moved (the stretches end to end) */
+  u: number;
 }
 export interface Layout {
   segs: Seg[];
@@ -79,6 +84,8 @@ export interface Layout {
   tx0: number;
   tx1: number;
   ramp: string[];
+  /** where the motifs' button goes, above their rows */
+  cfgY: number;
 }
 
 export const X = (s: Seg, p: number) => s.x0 + ((p - s.a) / (s.b - s.a)) * (s.x1 - s.x0);
@@ -182,14 +189,21 @@ const mix = (a: number[], b: number[], t: number) =>
   `rgb(${[0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)).join(",")})`;
 
 function segments(scene: Scene, x0: number, x1: number): Seg[] {
-  if (scene.mode === "whole") return [{ a: scene.v0, b: scene.v1, x0, x1 }];
+  if (scene.mode === "whole") return [{ a: scene.v0, b: scene.v1, x0, x1, u: scene.v0 }];
+  // the part in view of the open stretches laid end to end
   const gap = 5;
-  let total = 0;
-  for (const r of scene.windows) total += r[1] - r[0];
-  const k = (x1 - x0 - gap * (scene.windows.length - 1)) / Math.max(1, total);
+  const pieces: { a: number; b: number; u: number }[] = [];
+  let cum = 0;
+  for (const r of scene.windows) {
+    const a = Math.max(scene.u0, cum);
+    const b = Math.min(scene.u1, cum + r[1] - r[0]);
+    if (b > a) pieces.push({ a: r[0] + a - cum, b: r[0] + b - cum, u: a });
+    cum += r[1] - r[0];
+  }
+  const k = (x1 - x0 - gap * (pieces.length - 1)) / Math.max(1, scene.u1 - scene.u0);
   let x = x0;
-  return scene.windows.map((r) => {
-    const s = { a: r[0], b: r[1], x0: x, x1: x + (r[1] - r[0]) * k };
+  return pieces.map((p) => {
+    const s = { a: p.a, b: p.b, x0: x, x1: x + (p.b - p.a) * k, u: p.u };
     x = s.x1 + gap;
     return s;
   });
@@ -277,11 +291,11 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const tx1 = W - 1;
   const open = scene.mode === "open";
   const top: Seg = open
-    ? { a: scene.window[0], b: scene.window[1], x0: tx0, x1: tx1 }
-    : { a: scene.v0, b: scene.v1, x0: tx0, x1: tx1 };
+    ? { a: scene.window[0], b: scene.window[1], x0: tx0, x1: tx1, u: 0 }
+    : { a: scene.v0, b: scene.v1, x0: tx0, x1: tx1, u: scene.v0 };
   const segs = segments(scene, tx0, tx1);
-  const perBase = (tx1 - tx0) / (scene.v1 - scene.v0);
-  const showBases = !open && !!scene.bases && perBase >= 2;
+  const perBase = segs.length ? (segs[0].x1 - segs[0].x0) / (segs[0].b - segs[0].a) : 0;
+  const showBases = !!scene.bases && perBase >= 2;
   const TH = narrow ? 62 : 72;
   const MH = 17;
   const several = scene.tracks.length > 1;
@@ -292,10 +306,10 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const ruler = { y: 0, h: 26 };
   const genes = { y, h: scene.genes.length ? GENE_ROWS * 18 + 8 : showGenes ? 24 : 0 };
   y += genes.h;
-  const seq = { y: y + 2, h: showBases ? 15 : 0 };
-  if (showBases) y += 19;
   const rib = { y, h: open ? 34 : 0 };
   y += open ? 34 : 8;
+  const seq = { y, h: showBases ? 15 : 0 };
+  if (showBases) y += 21;
   const rows: { t: TrackState; gi: number; y: number; isRef: boolean }[] = [];
   const titles: { t: TrackState; y: number }[] = [];
   for (const t of scene.tracks) {
@@ -310,10 +324,10 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     });
     y += 2;
   }
+  const cfgY = y;
+  y += 28;
   const motifRows = scene.motifs.map((m, i) => ({ m, y: y + i * MH, h: MH - 4 }));
   y += scene.motifs.length * MH;
-  const motifNote = { y: y + 12 };
-  if (scene.motifsNote && !scene.motifs.length) y += 18;
   const segax = { y: y + 2 };
   if (open) y += 20;
   const height = y + 4;
@@ -461,22 +475,23 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   // the bases themselves, close up
   if (showBases && scene.bases) {
     const bases = scene.bases;
-    clip(tx0, seq.y, tx1 - tx0, seq.h, () => {
-      const first = Math.max(0, Math.floor(scene.v0 - bases.rel0));
-      const last = Math.min(bases.text.length - 1, Math.ceil(scene.v1 - bases.rel0));
-      ctx.font = `600 ${Math.min(12, perBase * 1.25)}px ${MONO}`;
-      ctx.textAlign = "center";
-      for (let k = first; k <= last; k++) {
-        const letter = bases.text[k];
-        const x = X(top, bases.rel0 + k);
-        ctx.fillStyle = C.base[letter] ?? C.ink3;
-        ctx.globalAlpha = perBase >= 8 ? 0.28 : 0.85;
-        ctx.fillRect(x, seq.y, Math.max(1, perBase - (perBase >= 4 ? 1 : 0)), seq.h);
-        ctx.globalAlpha = 1;
-        if (perBase >= 8) ctx.fillText(letter, x + perBase / 2, seq.y + 11.5);
-      }
-      ctx.textAlign = "left";
-    });
+    for (const s of segs)
+      clip(s.x0, seq.y, s.x1 - s.x0, seq.h, () => {
+        const first = Math.max(0, Math.floor(s.a - bases.rel0));
+        const last = Math.min(bases.text.length - 1, Math.ceil(s.b - bases.rel0));
+        ctx.font = `600 ${Math.min(12, perBase * 1.25)}px ${MONO}`;
+        ctx.textAlign = "center";
+        for (let k = first; k <= last; k++) {
+          const letter = bases.text[k];
+          const x = X(s, bases.rel0 + k);
+          ctx.fillStyle = C.base[letter] ?? C.ink3;
+          ctx.globalAlpha = perBase >= 8 ? 0.28 : 0.85;
+          ctx.fillRect(x, seq.y, Math.max(1, perBase - (perBase >= 4 ? 1 : 0)), seq.h);
+          ctx.globalAlpha = 1;
+          if (perBase >= 8) ctx.fillText(letter, x + perBase / 2, seq.y + 11.5);
+        }
+        ctx.textAlign = "left";
+      });
   }
 
   // accessibility: a row a group
@@ -627,7 +642,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   if (scene.motifsNote && !scene.motifs.length) {
     ctx.font = F(400, 11);
     ctx.fillStyle = C.ink3;
-    ctx.fillText(scene.motifsNote, tx0 + 4, motifNote.y);
+    ctx.fillText(scene.motifsNote, Math.max(tx0 + 4, 96), cfgY + 17);
   }
 
   // under the stretches: where each one lies
@@ -653,5 +668,5 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  return { segs, W, tx0, tx1, ramp };
+  return { segs, W, tx0, tx1, ramp, cfgY };
 }

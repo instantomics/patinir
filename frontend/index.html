@@ -8,15 +8,15 @@
   <body>
     <main class="wrap">
       <header class="top">
-        <div class="find">
-          <input id="gene" type="search" autocomplete="off" spellcheck="false" placeholder="Gene…" aria-label="Go to a gene" />
-          <div class="menu" id="gene-menu" hidden></div>
-        </div>
         <div class="where">
           <h1 id="headline"></h1>
           <p class="coords" id="coords"></p>
         </div>
         <div class="recent" id="recent" role="group" aria-label="Genes looked at"></div>
+        <div class="find right">
+          <input id="gene" type="search" autocomplete="off" spellcheck="false" placeholder="Go to a gene…" aria-label="Go to a gene" />
+          <div class="menu" id="gene-menu" hidden></div>
+        </div>
       </header>
 
       <section class="controls" aria-label="What to show">
@@ -47,16 +47,18 @@
         <canvas id="cv" tabindex="0" role="img" aria-label="Chromatin accessibility per group along the locus, with genes and motif sites"></canvas>
         <div class="tip" id="tip" hidden></div>
         <div class="note" id="note" hidden></div>
-      </div>
-
-      <section class="motifs" id="motif-bar" hidden>
-        <span class="lab">Motif sites</span>
-        <div class="chips" id="motifs" role="group" aria-label="Motif sites shown"></div>
-        <div class="find small">
-          <input id="motif" type="search" autocomplete="off" spellcheck="false" placeholder="Add a motif…" aria-label="Add a motif" />
-          <div class="menu up" id="motif-menu" hidden></div>
+        <button type="button" class="btn cfg" id="motif-btn" aria-haspopup="dialog" aria-expanded="false" hidden>
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 4h7M12 4h2M2 8h2M7 8h7M2 12h8M13 12h1" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="10.5" cy="4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="8" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11.5" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+          Motifs
+        </button>
+        <div class="panel" id="motif-panel" role="dialog" aria-label="Motif sites to show" hidden>
+          <div class="find small">
+            <input id="motif" type="search" autocomplete="off" spellcheck="false" placeholder="Add a motif…" aria-label="Add a motif" />
+            <div class="menu" id="motif-menu" hidden></div>
+          </div>
+          <div class="chips" id="motifs" role="group" aria-label="Motif sites shown"></div>
         </div>
-      </section>
+      </div>
       <p class="hint" id="hint"></p>
 
       <section class="changes" id="changes" hidden>

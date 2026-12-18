@@ -123,3 +123,13 @@ canvas.pick { cursor: pointer; }
 .changes-list .f { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
 .changes-list .p { grid-column: 2 / 4; font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
 .changes .btn { align-self: flex-start; }
+.find.right { margin-left: auto; }
+.find.right .menu { left: auto; right: 0; }
+.btn.cfg { position: absolute; left: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 8px; color: var(--ink-2); }
+.panel {
+  position: absolute; z-index: 4; left: 0; width: 260px; max-width: calc(100vw - 32px); background: var(--panel);
+  border: 1px solid var(--rule); border-radius: 9px; box-shadow: 0 10px 28px rgb(0 0 0 / .18); padding: 8px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.panel .find.small input { width: 100%; }
+.panel .menu { position: static; box-shadow: none; border: 0; padding: 0; margin-top: 4px; min-width: 0; max-height: 220px; }
