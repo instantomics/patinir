@@ -13,7 +13,7 @@ import {
   type TrackInfo, type Transcript,
 } from "./api";
 import {
-  P, dist, draw, nearest, openWindows, rampIndex, refValues,
+  ABOVE, P, dist, draw, isReference, nearest, openWindows, rampIndex, refValues,
   type Field, type Gene, type Layout, type Scene, type Sites,
 } from "./view";
 
@@ -518,6 +518,7 @@ function refLabel(trackId: string): string {
   const t = project.tracks.find((x) => x.id === trackId);
   const ref = scene.ref[trackId];
   if (ref === "mean") return "the mean of the groups";
+  if (ref === ABOVE) return "the row above";
   return t?.groups.find((g) => g.id === ref)?.label ?? "";
 }
 function words(): void {
@@ -612,7 +613,9 @@ function references(): void {
     field.innerHTML = `<label class="lab" for="${esc(id)}">Compare with${project.tracks.length > 1 ? ` · ${esc(t.label)}` : ""}</label>`;
     const select = document.createElement("select");
     select.id = id;
-    for (const g of [...t.groups, { id: "mean", label: "The mean of the groups" }]) {
+    // with three groups or more, each can also be read against the one above it
+    const above = t.groups.length > 2 ? [{ id: ABOVE, label: "The row above" }] : [];
+    for (const g of [...t.groups, ...above, { id: "mean", label: "The mean of the groups" }]) {
       const o = document.createElement("option");
       o.value = g.id;
       o.textContent = g.label;
@@ -738,7 +741,8 @@ async function changes(): Promise<void> {
     for (const g of t.groups) group.add(new Option(g.label, g.id));
     for (const g of [...t.groups, { id: "mean", label: "The mean of the groups" }]) ref.add(new Option(g.label, g.id));
     // along an axis: its high end against its low end
-    ref.value = t.axis ? t.groups[0].id : (scene.ref[t.id] ?? t.reference);
+    const now = scene.ref[t.id] ?? t.reference;
+    ref.value = t.axis || now === ABOVE ? t.groups[0].id : now;
     group.value = t.axis ? t.groups[t.groups.length - 1].id : (t.groups.find((g) => g.id !== ref.value)?.id ?? t.groups[0].id);
     group.onchange = ref.onchange = () => {
       shown = 12;
@@ -768,9 +772,14 @@ async function changes(): Promise<void> {
       b.title = `${c.chrom}:${num(c.start)}–${num(c.end)}`;
       b.onclick = () => {
         const pad = Math.max(2500, (c.end - c.start) * 3);
-        if (!t.axis) scene.ref[t.id] = ref.value;
-        const select = document.getElementById(`ref-${t.id}`) as HTMLSelectElement | null;
-        if (select) select.value = ref.value;
+        // rows read against the one above already show this pair when it is two rows in a row
+        const k = t.groups.findIndex((g) => g.id === group.value);
+        const shows = scene.ref[t.id] === ABOVE && k > 0 && t.groups[k - 1].id === ref.value;
+        if (!t.axis && !shows) {
+          scene.ref[t.id] = ref.value;
+          const select = document.getElementById(`ref-${t.id}`) as HTMLSelectElement | null;
+          if (select) select.value = ref.value;
+        }
         scene.mode = "whole";
         if (c.gene) void open(c.gene, undefined, [c.start - pad, c.end + pad]);
         cv.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -810,11 +819,11 @@ function showTip(x: number, y: number): void {
       html += `<tr><td colspan="3" class="r" style="text-align:left">nothing modelled here</td></tr>`;
       continue;
     }
-    const r = refValues(f, t.info, scene.ref[t.info.id])[i];
     t.info.groups.forEach((g, gi) => {
       const value = f.values[gi][i];
+      const r = refValues(f, t.info, scene.ref[t.info.id], gi)[i];
       let ratio = "";
-      if (g.id !== scene.ref[t.info.id]) {
+      if (!isReference(t.info, scene.ref[t.info.id], gi)) {
         if (Math.max(value, r) < 0.15) ratio = "–";
         else {
           const q = (value + 0.03) / (r + 0.03);
@@ -1053,6 +1062,8 @@ async function start(): Promise<void> {
     const [track, group] = pair.split(":");
     if (track && group && project.tracks.some((t) => t.id === track)) scene.ref[track] = group;
   }
+  // two groups have no row above the row above: the first is what the other is compared with
+  for (const t of project.tracks) if (scene.ref[t.id] === ABOVE && (t.groups?.length ?? 0) < 3) scene.ref[t.id] = t.groups[0].id;
   if (want.get("mode") === "open") scene.mode = "open";
   const byName = (name: string): MotifInfo | undefined =>
     project.motifs.find((m) => m.id === name) ?? project.motifs.find((m) => m.name.toLowerCase() === name.toLowerCase());

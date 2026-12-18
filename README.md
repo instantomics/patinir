@@ -56,7 +56,7 @@ genome = "genomes/GRCm39"
 id = "lsec"
 label = "Sinusoidal endothelial cells"
 store = "lsec.zarr.zip"
-reference = "CTL"            # the group the others are coloured against
+reference = "CTL"            # the group the others are coloured against ("above": each against the row above it)
 
 [start]
 gene = "Dll4"

@@ -103,8 +103,17 @@ const F = (weight: number, px: number, italic = false) => `${italic ? "italic " 
 const FM = (px: number) => `400 ${px}px ${MONO}`;
 const GENE_ROWS = 4;
 
-export function refValues(f: Field, info: TrackInfo, ref: string | undefined): Float32Array {
+/** Compared with "above": each group with the one drawn above it, so a row shows what changed
+ *  since the row before (a knock-out from the control, then its rescue from the knock-out). */
+export const ABOVE = "above";
+/** A row that is compared with nothing: the group the others are compared with, or the top row. */
+export function isReference(info: TrackInfo, ref: string | undefined, gi: number): boolean {
+  return ref === ABOVE ? gi === 0 : info.groups[gi]?.id === ref;
+}
+/** What the group of row ``gi`` is compared with at each position. */
+export function refValues(f: Field, info: TrackInfo, ref: string | undefined, row = 0): Float32Array {
   if (ref === "mean") return f.mean;
+  if (ref === ABOVE) return f.values[Math.max(0, row - 1)];
   const gi = info.groups.findIndex((g) => g.id === ref);
   return f.values[gi < 0 ? 0 : gi];
 }
@@ -327,9 +336,8 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       y += TH + 6;
       bands.push({ t, y });
       y += BAND + 8;
-    } else t.info.groups.forEach((g, gi) => {
-      const isRef = g.id === scene.ref[t.info.id];
-      rows.push({ t, gi, y, isRef });
+    } else t.info.groups.forEach((_g, gi) => {
+      rows.push({ t, gi, y, isRef: isReference(t.info, scene.ref[t.info.id], gi) });
       y += TH + 8;
     });
     y += 2;
@@ -522,7 +530,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       // a trend: from the axis' low end to its high end, on the mean as the quiet shape
       const c = trend
         ? columns(f, s, cols, f.values[f.values.length - 1], f.values[0])
-        : columns(f, s, cols, f.values[gi], refValues(f, t.info, refId));
+        : columns(f, s, cols, f.values[gi], refValues(f, t.info, refId, gi));
       const quiet = trend ? columns(f, s, cols, f.mean, f.mean) : c;
       clip(s.x0, row.y, s.x1 - s.x0, TH, () => {
         // the landscape, quiet: what the compared group has, pale; this group's own, a thin line
@@ -611,7 +619,9 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       continue;
     }
     const count = g.cells == null ? "" : `${g.cells.toLocaleString("en-GB")} cells`;
-    const against = refId === "mean" ? "the mean" : (t.info.groups.find((x) => x.id === refId)?.label ?? "");
+    const against = refId === "mean" ? "the mean"
+      : refId === ABOVE ? (t.info.groups[gi - 1]?.label ?? "")
+      : (t.info.groups.find((x) => x.id === refId)?.label ?? "");
     if (narrow) halo(isRef ? g.label : `${g.label} vs ${against}`, tx0 + 6, row.y + 14, F(500, 11), C.ink);
     else {
       let ly = row.y + 16;
