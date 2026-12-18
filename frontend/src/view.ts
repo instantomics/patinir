@@ -29,6 +29,8 @@ export interface Gene {
   forward: boolean;
   focus: boolean;
   row: number;
+  /** where its name goes when all of the window shows: before it (-1) or, with no room there, after it */
+  side: number;
 }
 export interface Sites {
   id: string;
@@ -182,9 +184,12 @@ function geneRows(ctx: CanvasRenderingContext2D, scene: Scene, width: number): n
   const rows: [number, number][][] = [];
   const ordered = scene.genes.slice().sort((a, b) => Number(b.focus) - Number(a.focus) || a.start - b.start);
   for (const t of ordered) {
-    const lw = ctx.measureText(t.name).width + 22;
-    const a = Math.max(0, X(s, t.start)) - lw;
-    const b = Math.min(width, X(s, t.end)) + 8;
+    const lw = ctx.measureText(t.name).width + 24;
+    const x0 = Math.max(0, X(s, t.start));
+    const x1 = Math.min(width, X(s, t.end));
+    t.side = x0 - lw >= 0 ? -1 : 1;
+    const a = t.side < 0 ? x0 - lw : x0 - 2;
+    const b = t.side < 0 ? x1 + 8 : x1 + lw;
     let r = 0;
     for (; ; r++) {
       if (!rows[r]) {
@@ -396,8 +401,10 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         ctx.font = F(t.focus ? 600 : 500, 11, true);
         const tw = ctx.measureText(text).width;
         ctx.fillStyle = t.focus ? C.ink : C.ink2;
-        if (a - tw - 6 >= tx0) ctx.fillText(text, a - tw - 6, yy + 4);
-        else if (b + 6 + tw <= tx1) ctx.fillText(text, b + 6, yy + 4);
+        const before = a - tw - 6 >= tx0;
+        const after = b + 6 + tw <= tx1;
+        if (before && (t.side < 0 || !after)) ctx.fillText(text, a - tw - 6, yy + 4);
+        else if (after) ctx.fillText(text, b + 6, yy + 4);
         else {
           ctx.globalAlpha = 0.86;
           ctx.fillStyle = C.panel;

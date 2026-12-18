@@ -161,7 +161,7 @@ async function open(gene: string, view?: [number, number]): Promise<void> {
         scene.genes = all.filter((t) => SHOWN_BIOTYPES.has(t.biotype) || t.gene_id === found.gene.id).map((t): Gene => {
           const [start, end] = toAxis(t.start, t.end);
           const flip = (xs: [number, number][]) => xs.map(([a, b]) => toAxis(a, b)).sort((p, q) => p[0] - q[0]);
-          return { name: t.name, start, end, exons: flip(t.exons), cds: flip(t.cds), forward: t.strand === found.strand, focus: t.gene_id === found.gene.id, row: 0 };
+          return { name: t.name, start, end, exons: flip(t.exons), cds: flip(t.cds), forward: t.strand === found.strand, focus: t.gene_id === found.gene.id, row: 0, side: -1 };
         });
         scene.rowsKey = -1;
         request();
@@ -229,7 +229,9 @@ function words(): void {
   if (!locus) return;
   const [e0, e1] = scene.extent;
   const [g0, g1] = span();
-  $("headline").innerHTML = `<em>${esc(locus.gene.name)}</em> <span>· ${esc(project.title)}</span>`;
+  // in a host's frame the host names the project: the gene alone
+  const framed = document.documentElement.dataset.framed === "true";
+  $("headline").innerHTML = `<em>${esc(locus.gene.name)}</em>${framed ? "" : ` <span>· ${esc(project.title)}</span>`}`;
   $("coords").textContent = `${locus.chrom}:${num(g0)}–${num(g1)} · ${project.genome.name} · ${locus.strand === 1 ? "forward" : "reverse"} strand, drawn in the gene's direction · start at ${num(locus.tss)}`;
   // a track that has no window here has nothing to colour
   for (const t of project.tracks) {

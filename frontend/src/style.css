@@ -105,3 +105,6 @@ canvas.pick { cursor: pointer; }
   .legend { margin-left: 0; }
   .find input { width: 140px; }
 }
+/* in a host's frame: the host's page gives the room around it */
+:root[data-framed="true"] .wrap { padding: 10px 12px 12px; gap: 8px; }
+:root[data-framed="true"] .hint { display: none; }
