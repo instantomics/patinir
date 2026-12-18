@@ -1,0 +1,229 @@
+"""The viewer's server: its page and the answers the page asks for.
+
+``create_app(project)`` is the whole thing for one project (``patinir serve``).
+``create_router(project_of)`` is the same for a host: ``project_of`` is a FastAPI dependency of
+the host's that gives the project a request is about, after the host's own check of who asks.
+The page finds its files and its answers beside its own address, so a host may mount the router
+under any path (``/datasets/{id}/viewer``) as long as the page's address ends in a slash.
+"""
+
+from __future__ import annotations
+
+import base64
+import threading
+from collections import OrderedDict
+from collections.abc import Callable
+from importlib import resources
+
+import numpy as np
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+from .project import Project
+
+#: the longest stretch one request may ask motif sites and sequence for
+MOTIF_SPAN = 1_000_000
+SEQUENCE_SPAN = 20_000
+MEDIA = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml",
+         ".woff2": "font/woff2", ".map": "application/json"}
+
+
+class _Sites:
+    """Motif sites already found, by stretch and motif: looking around one locus asks again and
+    again for the same ones."""
+
+    def __init__(self, size: int = 512):
+        self.kept: OrderedDict = OrderedDict()
+        self.size, self.lock = size, threading.Lock()
+
+    def get(self, key, make):
+        with self.lock:
+            if key in self.kept:
+                self.kept.move_to_end(key)
+                return self.kept[key]
+        value = make()
+        with self.lock:
+            self.kept[key] = value
+            while len(self.kept) > self.size:
+                self.kept.popitem(last=False)
+        return value
+
+
+_SITES = _Sites()
+
+
+def web_dir():
+    """The folder of the built page (``index.html`` and ``assets/``)."""
+    return resources.files("patinir") / "web"
+
+
+def describe(project: Project) -> dict:
+    """What the page needs to know of a project before it shows anything."""
+    genome = project.genome
+    tracks = []
+    for t in project.tracks:
+        about = {"id": t.id, "kind": t.kind, "label": t.label}
+        if t.store is not None:
+            s = t.store
+            about.update(groups=s.groups, step=s.step, window=list(s.window), unit=s.unit, windows=len(s),
+                         reference=t.reference or s.groups[0]["id"], source=s.about.get("source", {}))
+        tracks.append(about)
+    start = dict(project.start)
+    if "gene" not in start:  # a first gene to open on: the first one a track has
+        first = next((t.store for t in project.tracks if t.store is not None and len(t.store)), None)
+        if first is not None:
+            start["gene"] = first.region(0)["symbol"]
+    return {
+        "title": project.title,
+        "genome": {"name": genome.name, "genes": genome.genes is not None, "sequence": genome.sequence is not None},
+        "tracks": tracks,
+        "motifs": [{"id": m.id, "name": m.name, "width": m.width} for m in genome.motifs],
+        "start": start,
+    }
+
+
+def search(project: Project, text: str, limit: int = 20) -> list[dict]:
+    """Genes by the start of their name: first those a track has a window for."""
+    found: dict[str, dict] = {}
+    for t in project.tracks:
+        if t.store is None:
+            continue
+        for i in t.store.search(text, limit):
+            r = t.store.region(i)
+            found.setdefault(r["id"], {"id": r["id"], "name": r["symbol"], "chrom": r["chrom"], "tracks": []})["tracks"].append(t.id)
+    if project.genome.genes is not None and len(found) < limit:
+        for g in project.genome.genes.search(text, limit):
+            chrom = g["chrom"] if g["chrom"].startswith("chr") or len(g["chrom"]) > 2 else "chr" + g["chrom"]
+            found.setdefault(g["id"], {"id": g["id"], "name": g["name"], "chrom": chrom, "tracks": []})
+    text = text.lower()
+    return sorted(found.values(), key=lambda g: (not g["tracks"], not g["name"].lower().startswith(text), g["name"].lower()))[:limit]
+
+
+def locus(project: Project, gene: str) -> dict:
+    """Where a gene is and which tracks have a window for it. The locus is the first such
+    track's window; a gene no track knows is placed by the genome's genes."""
+    with_window = []
+    for t in project.tracks:
+        if t.store is None:
+            continue
+        i = t.store.index(gene)
+        if i is not None:
+            with_window.append({"track": t.id, **t.store.region(i), "window": list(t.store.window)})
+    if with_window:
+        first = with_window[0]
+        return {"gene": {"id": first["id"], "name": first["symbol"]}, "chrom": first["chrom"], "tss": first["tss"],
+                "strand": first["strand"], "window": first["window"], "tracks": with_window}
+    known = project.genome.genes.gene(gene) if project.genome.genes is not None else None
+    if known is None:
+        raise HTTPException(404, f"No gene {gene!r} here")
+    return {"gene": {"id": known["gene_id"], "name": known["name"]}, "chrom": known["chrom"], "tss": known["tss"],
+            "strand": known["strand"], "window": [-100_000, 100_000], "tracks": []}
+
+
+def window(project: Project, track: str, gene: str) -> dict:
+    """A track's values around a gene: groups x positions, little-endian float32 as base64."""
+    t = project.track(track)
+    if t is None or t.store is None:
+        raise HTTPException(404, f"No track {track!r}")
+    i = t.store.index(gene)
+    if i is None:
+        raise HTTPException(404, f"{t.label} has no window for {gene!r}")
+    values = np.ascontiguousarray(t.store.values(i), dtype="<f4")
+    return {"region": t.store.region(i), "shape": list(values.shape),
+            "values": base64.b64encode(values.tobytes()).decode()}
+
+
+def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p: float = 1e-4) -> dict:
+    """Motif sites in a stretch, per motif: starts (genome positions), strands and scores (bits)."""
+    from .motifs import scan
+
+    genome = project.genome
+    if genome.sequence is None:
+        raise HTTPException(404, "This genome has no sequence here, so no motif sites")
+    if end - start > MOTIF_SPAN:
+        raise HTTPException(400, f"At most {MOTIF_SPAN:,} bp at a time")
+    codes = None
+    out = {}
+    for ident in ids:
+        motif = genome.motif(ident)
+        if motif is None:
+            continue
+
+        def make(motif=motif):
+            nonlocal codes
+            if codes is None:
+                codes = genome.sequence.codes(chrom, start, end)
+            at, strands, scores = scan(codes, motif, p=p, background=genome.background)
+            return {"name": motif.name, "width": motif.width, "starts": (at + start).tolist(),
+                    "strands": strands.tolist(), "scores": np.round(scores, 2).tolist()}
+
+        out[motif.id] = _SITES.get((str(genome.sequence.path), chrom, start, end, motif.id, p), make)
+    return out
+
+
+def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | None = None) -> APIRouter:
+    """The viewer for a host to mount. ``frame_ancestors``: who may show the page in a frame
+    (the value of that word in the page's content-security-policy, ``'self' https://lab.org``)."""
+    router = APIRouter()
+    policy = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+              "frame-ancestors " + (frame_ancestors or "'self'"))
+    headers = {"content-security-policy": policy, "x-content-type-options": "nosniff"}
+    ProjectDep = Depends(project_of)
+
+    @router.get("/", include_in_schema=False)
+    def page(project: Project = ProjectDep) -> Response:
+        index = web_dir() / "index.html"
+        if not index.is_file():
+            return JSONResponse({"detail": "patinir's page is not built here (npm run build in frontend/)"}, 503)
+        return Response(index.read_bytes(), media_type="text/html", headers={**headers, "cache-control": "no-cache"})
+
+    @router.get("/assets/{name}", include_in_schema=False)
+    def asset(name: str, project: Project = ProjectDep) -> Response:
+        file = web_dir() / "assets" / name
+        if "/" in name or name.startswith(".") or not file.is_file():
+            raise HTTPException(404)
+        media = MEDIA.get("." + name.rsplit(".", 1)[-1], "application/octet-stream")
+        return FileResponse(str(file), media_type=media, headers={**headers, "cache-control": "public, max-age=31536000, immutable"})
+
+    @router.get("/api/project")
+    def get_project(project: Project = ProjectDep) -> dict:
+        return describe(project)
+
+    @router.get("/api/search")
+    def get_search(q: str = Query(""), project: Project = ProjectDep) -> list[dict]:
+        return search(project, q)
+
+    @router.get("/api/locus")
+    def get_locus(gene: str, project: Project = ProjectDep) -> dict:
+        return locus(project, gene)
+
+    @router.get("/api/tracks/{track}/window")
+    def get_window(track: str, gene: str, project: Project = ProjectDep) -> dict:
+        return window(project, track, gene)
+
+    @router.get("/api/genes")
+    def get_genes(chrom: str, start: int, end: int, every: bool = False, project: Project = ProjectDep) -> list[dict]:
+        if project.genome.genes is None:
+            return []
+        return project.genome.genes.overlapping(chrom, start, end, canonical=not every)
+
+    @router.get("/api/motifs")
+    def get_motifs(chrom: str, start: int, end: int, ids: str = "", project: Project = ProjectDep) -> dict:
+        return sites(project, chrom, start, end, [i for i in ids.split(",") if i][:40])
+
+    @router.get("/api/sequence")
+    def get_sequence(chrom: str, start: int, end: int, project: Project = ProjectDep) -> dict:
+        if project.genome.sequence is None:
+            raise HTTPException(404, "This genome has no sequence here")
+        if end - start > SEQUENCE_SPAN:
+            raise HTTPException(400, f"At most {SEQUENCE_SPAN:,} bp at a time")
+        return {"chrom": chrom, "start": start, "sequence": project.genome.sequence.sequence(chrom, start, end)}
+
+    return router
+
+
+def create_app(project: Project, *, frame_ancestors: str | None = None) -> FastAPI:
+    """The viewer on one project, at ``/``."""
+    app = FastAPI(title="patinir", docs_url=None, redoc_url=None)
+    app.include_router(create_router(lambda: project, frame_ancestors=frame_ancestors))
+    return app

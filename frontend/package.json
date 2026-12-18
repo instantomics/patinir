@@ -1,0 +1,14 @@
+{
+  "name": "patinir-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "typescript": "5.7.3",
+    "vite": "6.4.3"
+  }
+}

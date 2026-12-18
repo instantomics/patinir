@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=77", "wheel", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "patinir"
+authors = [
+    {name = "Wouter Saelens", email = "wouter.saelens@gmail.com"},
+]
+description = "A genome viewer for chromatin landscapes: accessibility per group of cells, genes, motif sites"
+requires-python = ">=3.11"
+keywords = ["genome browser", "chromatin accessibility", "visualization"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "numpy",
+    "zarr>=3",
+]
+dynamic = ["version", "readme"]
+license = "MIT"
+license-files = ["LICENSE"]
+
+[project.scripts]
+patinir = "patinir.cli:main"
+
+[tool.setuptools.dynamic]
+readme = {file = "README.md", content-type = "text/markdown"}
+
+[project.optional-dependencies]
+# the viewer's server
+serve = [
+    "fastapi>=0.116",
+    "uvicorn>=0.35",
+]
+# reading a ChromatinHD model's output folder (its tables are pandas pickles)
+chromatinhd = [
+    "pandas",
+    "numcodecs",
+]
+dev = [
+    "fastapi>=0.116",
+    "httpx>=0.28",
+    "numcodecs",
+    "pandas",
+    "pytest",
+    "ruff",
+    "uvicorn>=0.35",
+]
+
+[tool.setuptools.package-data]
+"patinir.web" = ["*.html", "assets/*"]
+
+[tool.setuptools_scm]
+fallback_version = "0.0.1.dev0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110

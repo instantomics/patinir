@@ -1,0 +1,97 @@
+"""What someone does with patinir, start to end, on a genome small enough to write here."""
+
+import gzip
+import struct
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+from patinir import Annotation, Genome, Motif, Project, Track, TwoBit, scan
+from patinir import store as stores
+from patinir.server import create_app
+from patinir.store import AccessibilityStore
+
+CODE = {"T": 0, "C": 1, "A": 2, "G": 3}
+
+
+def write_twobit(path, chromosomes: dict[str, str]) -> None:
+    """A .2bit file of these chromosomes (N where a base is missing)."""
+    records = []
+    for sequence in chromosomes.values():
+        blocks, start = [], None
+        for i, base in enumerate(sequence + "A"):
+            if base == "N" and start is None:
+                start = i
+            elif base != "N" and start is not None:
+                blocks.append((start, i - start))
+                start = None
+        padded = sequence.replace("N", "T") + "T" * (-len(sequence) % 4)
+        packed = bytes(
+            (CODE[padded[i]] << 6) | (CODE[padded[i + 1]] << 4) | (CODE[padded[i + 2]] << 2) | CODE[padded[i + 3]]
+            for i in range(0, len(padded), 4))
+        records.append(struct.pack("<II", len(sequence), len(blocks)) + b"".join(struct.pack("<I", s) for s, _ in blocks)
+                       + b"".join(struct.pack("<I", n) for _, n in blocks) + struct.pack("<II", 0, 0) + packed)
+    offset = 16 + sum(1 + len(name) + 4 for name in chromosomes)
+    with open(path, "wb") as handle:
+        handle.write(struct.pack("<IIII", 0x1A412743, 0, len(chromosomes), 0))
+        for name, record in zip(chromosomes, records):
+            handle.write(bytes([len(name)]) + name.encode() + struct.pack("<I", offset))
+            offset += len(record)
+        handle.write(b"".join(records))
+
+
+def test_a_stretch_of_a_genome_and_the_motif_sites_in_it(tmp_path):
+    rng = np.random.default_rng(1)
+    letters = "".join(rng.choice(list("ACGT"), 3000))
+    letters = letters[:1000] + "GGGTATAAAAGG" + letters[1012:2000] + "NNNNN" + letters[2005:2500] + "CCTTTTATACCC" + letters[2512:]
+    write_twobit(tmp_path / "tiny.2bit", {"chr1": letters, "chr2": "ACGTACGTAC"})
+    genome = TwoBit(tmp_path / "tiny.2bit")
+    assert genome.chromosomes == {"chr1": 3000, "chr2": 10}
+    assert genome.sequence("chr1", 995, 1017) == letters[995:1017]
+    assert genome.sequence("1", 1998, 2007) == letters[1998:2007]  # a name without chr, and no base there
+    assert genome.sequence("chr2", 7, 13) == "TAC" + "NNN"  # beyond its end
+
+    perfect = np.full((12, 4), 0.001)
+    for i, base in enumerate("GGGTATAAAAGG"):
+        perfect[i, "ACGT".index(base)] = 0.997
+    at, strands, _ = scan(genome.codes("chr1", 0, 3000), Motif("M1", "TATA", perfect), p=1e-6, background=np.full(4, 0.25))
+    assert at.tolist() == [1000, 2500] and strands.tolist() == [1, -1]  # the second on the other strand
+
+
+def test_a_model_is_opened_in_the_viewer(tmp_path):
+    gtf = tmp_path / "genes.gtf.gz"
+    with gzip.open(gtf, "wt") as handle:
+        for line in [
+            'chr1\tx\ttranscript\t1001\t3000\t.\t+\t.\tgene_id "G1"; transcript_id "T1"; gene_name "Abc1"; gene_biotype "protein_coding"; tag "Ensembl_canonical";',
+            'chr1\tx\texon\t1001\t1200\t.\t+\t.\tgene_id "G1"; transcript_id "T1";',
+            'chr1\tx\tCDS\t1101\t1200\t.\t+\t.\tgene_id "G1"; transcript_id "T1";',
+            'chr1\tx\ttranscript\t5001\t6000\t.\t-\t.\tgene_id "G2"; transcript_id "T2"; gene_name "Abd2"; gene_biotype "lncRNA"; tag "Ensembl_canonical";',
+        ]:
+            handle.write(line + "\n")
+    genes = Annotation.from_gtf(gtf)
+    genes.save(tmp_path / "genes.npz")
+    genes = Annotation.load(tmp_path / "genes.npz")
+    assert genes.gene("abc1")["tss"] == 1000 and genes.gene("G2")["tss"] == 6000
+    assert [t["name"] for t in genes.overlapping("1", 900, 5500)] == ["Abc1", "Abd2"]
+
+    groups = [{"id": "a", "label": "Control", "cells": 10}, {"id": "b", "label": "Knock-out", "cells": 12}]
+    values = np.random.default_rng(0).random((2, 2, 41)).astype(np.float32)
+    where = [dict(id="G1", symbol="Abc1", chrom="chr1", start=0, end=2000, tss=1000, strand=1),
+             dict(id="G2", symbol="Abd2", chrom="chr1", start=5000, end=7000, tss=6000, strand=-1)]
+    path = stores.write(tmp_path / "model.zarr.zip", zip(where, values), n_windows=2, genome="tiny", groups=groups,
+                        step=50, window=(-1000, 1000), unit="insertions per 100 cells per 100 bp")
+    opened = AccessibilityStore(path)
+    assert len(opened) == 2 and opened.index("abd2") == 1 and np.array_equal(opened.values(1), values[1])
+
+    project = Project("Trial", Genome("tiny", genes=genes), [Track("model", "Trial", store=opened, reference="a")])
+    client = TestClient(create_app(project))
+    about = client.get("/api/project").json()
+    assert about["tracks"][0]["groups"] == groups and about["start"] == {"gene": "Abc1"}
+    assert [g["name"] for g in client.get("/api/search", params={"q": "ab"}).json()] == ["Abc1", "Abd2"]
+    locus = client.get("/api/locus", params={"gene": "abd2"}).json()
+    assert (locus["tss"], locus["strand"], locus["tracks"][0]["track"]) == (6000, -1, "model")
+    window = client.get("/api/tracks/model/window", params={"gene": "G2"}).json()
+    assert window["shape"] == [2, 41] and len(window["values"]) == 440  # 2 x 41 float32 as base64
+    assert client.get("/api/locus", params={"gene": "nothing"}).status_code == 404
+    page = client.get("/")
+    assert "frame-ancestors 'self'" in page.headers["content-security-policy"]

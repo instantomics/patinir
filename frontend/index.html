@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>patinir</title>
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="top">
+        <div class="find">
+          <input id="gene" type="search" autocomplete="off" spellcheck="false" placeholder="Gene…" aria-label="Go to a gene" />
+          <div class="menu" id="gene-menu" hidden></div>
+        </div>
+        <div class="where">
+          <h1 id="headline"></h1>
+          <p class="coords" id="coords"></p>
+        </div>
+        <div class="recent" id="recent" role="group" aria-label="Genes looked at"></div>
+      </header>
+
+      <section class="controls" aria-label="What to show">
+        <div class="refs" id="refs"></div>
+        <div class="field">
+          <span class="lab">Show</span>
+          <div class="seg" id="mode" role="group" aria-label="Show">
+            <button type="button" data-mode="whole">Whole window</button>
+            <button type="button" data-mode="open">Open stretches only</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="lab" id="readout"></span>
+          <div class="zoom">
+            <button type="button" class="btn" id="zout" aria-label="Zoom out">−</button>
+            <button type="button" class="btn" id="zin" aria-label="Zoom in">+</button>
+            <button type="button" class="btn" id="zall">Whole window</button>
+          </div>
+        </div>
+        <div class="legend" aria-hidden="true">
+          <span id="legend-less">less open</span>
+          <span class="mono">¼×</span><span class="ramp"></span><span class="mono">4×</span>
+          <span>more open</span>
+        </div>
+      </section>
+
+      <div class="stage" id="stage">
+        <canvas id="cv" tabindex="0" role="img" aria-label="Chromatin accessibility per group along the locus, with genes and motif sites"></canvas>
+        <div class="tip" id="tip" hidden></div>
+        <div class="note" id="note" hidden></div>
+      </div>
+
+      <section class="motifs" id="motif-bar" hidden>
+        <span class="lab">Motif sites</span>
+        <div class="chips" id="motifs" role="group" aria-label="Motif sites shown"></div>
+        <div class="find small">
+          <input id="motif" type="search" autocomplete="off" spellcheck="false" placeholder="Add a motif…" aria-label="Add a motif" />
+          <div class="menu up" id="motif-menu" hidden></div>
+        </div>
+      </section>
+      <p class="hint" id="hint"></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

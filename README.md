@@ -1,0 +1,77 @@
+# patinir
+
+A genome viewer for chromatin landscapes: how open the chromatin is along a locus, per group of
+cells, with the genes, the motif sites and the sequence under it. Named after Joachim Patinir,
+who painted wide landscapes seen from above.
+
+The first thing it opens is the positional output of a [ChromatinHD](https://github.com/DeplanckeLab/ChromatinHD)
+*diff* model: the plot ChromatinHD draws per gene, as something to move around in.
+
+## What it shows
+
+- **Accessibility per group**, a row a group, drawn against a group of your choice: the grey
+  line is that group, red is more open than it, blue less, full colour at 4-fold.
+- **Genes** (each one's canonical transcript, exons and coding parts), **motif sites** (scanned
+  when a stretch is looked at, from any motif file in MEME's format) and, close up, the **bases**.
+- **The whole window** around a gene, to zoom and move in, or **only its open stretches** side
+  by side, as ChromatinHD's own figures do.
+- Several models at once: each is a track with its own groups and its own scale.
+
+## From a ChromatinHD model to the viewer
+
+```bash
+# once per genome: a folder with its sequence, its genes and a motif collection
+mkdir -p genomes/GRCm39 && cd genomes/GRCm39
+curl -O https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.2bit
+curl -O https://ftp.ensembl.org/pub/release-110/gtf/mus_musculus/Mus_musculus.GRCm39.110.gtf.gz
+cp <JASPAR or HOCOMOCO in MEME's format> motifs.meme
+patinir genes Mus_musculus.GRCm39.110.gtf.gz genes.npz
+
+# a model's output as one file (5,600 genes x 3 groups: 60 MB, 20 seconds)
+patinir convert chromatinhd <model>/scoring/regionpositional lsec.zarr.zip \
+    --genome GRCm39 --genes genomes/GRCm39/genes.npz --labels '{"KO_PBS": "Lhx2 KO + PBS"}'
+
+patinir serve lsec.zarr.zip --genome genomes/GRCm39      # http://127.0.0.1:8765
+```
+
+Several models, and what the viewer opens with, are a project file (`patinir serve project.toml`):
+
+```toml
+title = "BMP9 rescue"
+genome = "genomes/GRCm39"
+
+[[tracks]]
+id = "lsec"
+label = "Sinusoidal endothelial cells"
+store = "lsec.zarr.zip"
+reference = "CTL"            # the group the others are coloured against
+
+[start]
+gene = "Dll4"
+motifs = ["LHX2", "GATA4"]
+```
+
+A place in the viewer is its address: `#gene=Dll4&view=-12000,8000&mode=open&motifs=MA0700.3`.
+
+## The store
+
+`<name>.zarr.zip`: a zarr store kept as its zip, written once. `values` is windows x groups x
+positions (float32: what ChromatinHD draws, insertions per 100 cells per 100 bp, not its
+logarithm); the store's attributes say which window is which gene and where (`regions`), the
+groups, the step between positions and the window around the gene's start. One window is read
+without the rest (`patinir.AccessibilityStore`).
+
+## In another application
+
+`patinir.server.create_router(project_of, frame_ancestors=...)` gives a host the viewer's page
+and its answers to mount under a path of its own; `project_of` is the host's FastAPI dependency
+that checks who asks and gives the project. The page asks for everything beside its own
+address, so the path does not matter as long as it ends in a slash.
+
+## Working on it
+
+```bash
+uv venv && uv pip install -e ".[dev]"
+.venv/bin/python -m pytest -q && .venv/bin/ruff check src tests
+cd frontend && npm install && npm run build      # writes src/patinir/web
+```

@@ -1,0 +1,71 @@
+"""``patinir``: make what the viewer opens, and serve it.
+
+    patinir genes <gtf> <genes.npz>                     a genome's genes, from a GTF
+    patinir convert chromatinhd <folder> <out.zarr.zip> --genome GRCm39 [--genes genes.npz]
+    patinir serve <project.toml | store.zarr.zip> [--genome <folder>] [--port 8765]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="patinir", description="A genome viewer for chromatin landscapes")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    genes = sub.add_parser("genes", help="a genome's genes from a GTF, as the file a genome folder keeps")
+    genes.add_argument("gtf")
+    genes.add_argument("out")
+
+    convert = sub.add_parser("convert", help="make a store the viewer opens")
+    kinds = convert.add_subparsers(dest="kind", required=True)
+    chd = kinds.add_parser("chromatinhd", help="from a ChromatinHD model's scoring/regionpositional folder")
+    chd.add_argument("folder")
+    chd.add_argument("out")
+    chd.add_argument("--genome", required=True, help="the genome's name, e.g. GRCm39")
+    chd.add_argument("--genes", help="genes.npz of that genome (patinir genes), for the genes' names")
+    chd.add_argument("--labels", help='the groups\' names as JSON: \'{"KO_PBS": "Lhx2 KO + PBS"}\'')
+
+    serve = sub.add_parser("serve", help="the viewer on a project file or one store")
+    serve.add_argument("what")
+    serve.add_argument("--genome", help="a genome folder (sequence, genes, motifs), for one store")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+
+    args = parser.parse_args(argv)
+    if args.command == "genes":
+        from .genes import Annotation
+
+        annotation = Annotation.from_gtf(args.gtf)
+        annotation.save(args.out)
+        print(f"{len(annotation):,} transcripts -> {args.out}")
+    elif args.command == "convert":
+        from .chromatinhd import convert as from_chromatinhd
+        from .genes import Annotation
+
+        def progress(done, total):
+            if done % 500 == 0 or done == total:
+                print(f"{done:,} of {total:,} genes", file=sys.stderr, flush=True)
+
+        out = from_chromatinhd(
+            args.folder, args.out, genome=args.genome, annotation=Annotation.load(args.genes) if args.genes else None,
+            labels=json.loads(args.labels) if args.labels else None, progress=progress)
+        print(f"{out} ({out.stat().st_size / 1e6:.0f} MB)")
+    else:
+        import uvicorn
+
+        from .project import Project
+        from .server import create_app
+
+        what = Path(args.what)
+        project = Project.from_file(what) if what.suffix == ".toml" else Project.of_store(what, args.genome)
+        uvicorn.run(create_app(project), host=args.host, port=args.port)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
