@@ -1,16 +1,20 @@
 /**
- * The viewer's page: what is shown (a gene's locus, which group the others are coloured
- * against, which motifs), kept in the address after `#` so that a place can be linked to, and
- * the controls around the drawing (view.ts).
+ * The viewer's page: what is shown (a gene's surroundings on its chromosome, which group the
+ * others are compared with, which motifs), kept in the address after `#` so that a place can be
+ * linked to, and the controls around the drawing (view.ts).
+ *
+ * The landscape is read by place and by zoom: whenever the view moves, the stretch in view is
+ * asked for at the zoom that fits the drawing, from one gene's surroundings to the chromosome.
  */
 import "./style.css";
 import {
-  get, rows as toRows,
-  type Found, type Locus, type MotifInfo, type ProjectInfo, type Region, type SitesOut, type Transcript,
+  floats, get, ints,
+  type AlongOut, type Change, type Found, type Locus, type MotifInfo, type ProjectInfo, type SitesOut,
+  type TrackInfo, type Transcript,
 } from "./api";
 import {
-  P, at, draw, kb, openWindows, rampIndex, refArray,
-  type Gene, type Layout, type Loaded, type Scene, type Sites,
+  P, dist, draw, nearest, openWindows, rampIndex, refValues,
+  type Field, type Gene, type Layout, type Scene, type Sites,
 } from "./view";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,9 +23,13 @@ const stage = $("stage");
 const tip = $("tip");
 const note = $("note");
 const MINSPAN = 60;
+const GENES_BELOW = 3_000_000;
+const MOTIFS_BELOW = 400_000;
 const SHOWN_BIOTYPES = new Set(["protein_coding", "lncRNA"]);
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const num = (v: number) => Math.round(v).toLocaleString("en-GB");
+const length = (bp: number) =>
+  bp >= 1e6 ? `${(bp / 1e6).toFixed(bp >= 2e7 ? 0 : 1)} Mb` : bp >= 1000 ? `${(bp / 1000).toFixed(bp >= 20000 ? 0 : 1)} kb` : `${Math.round(bp)} bp`;
 
 let project: ProjectInfo;
 let locus: Locus | null = null;
@@ -29,13 +37,14 @@ let layout: Layout | null = null;
 let chosen: string[] = []; // the motifs shown, by id
 let opening = 0;
 let sequence: { g0: number; g1: number; text: string } | null = null;
+const asked = new WeakMap<Field, number>(); // the width of the view a field was read for
 const scene: Scene = {
-  extent: [-100000, 100000], tracks: [], genes: [], rowsKey: -1, rowsN: 1, motifs: [], ref: {},
-  mode: "whole", v0: -100000, v1: 100000, hover: null, windows: [], bases: null,
+  extent: [-100000, 100000], window: [-100000, 100000], tracks: [], genes: [], genesNote: "", motifs: [],
+  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, hover: null, windows: [], bases: null,
 };
 
 // ---- the address: what is shown, after the # ------------------------------------------
-function asked(): URLSearchParams {
+function wanted(): URLSearchParams {
   const out = new URLSearchParams(location.search);
   for (const [k, v] of new URLSearchParams(location.hash.replace(/^#/, ""))) out.set(k, v);
   return out;
@@ -44,7 +53,7 @@ function remember(): void {
   if (!locus) return;
   const p = new URLSearchParams();
   p.set("gene", locus.gene.name);
-  if (scene.v0 > scene.extent[0] || scene.v1 < scene.extent[1]) p.set("view", `${Math.round(scene.v0)},${Math.round(scene.v1)}`);
+  if (scene.v0 !== scene.window[0] || scene.v1 !== scene.window[1]) p.set("view", `${Math.round(scene.v0)},${Math.round(scene.v1)}`);
   if (scene.mode === "open") p.set("mode", "open");
   const refs = project.tracks.filter((t) => scene.ref[t.id] && scene.ref[t.id] !== t.reference).map((t) => `${t.id}:${scene.ref[t.id]}`);
   if (refs.length) p.set("ref", refs.join(";"));
@@ -73,31 +82,83 @@ const store = {
   },
 };
 
-// ---- loading a locus ------------------------------------------------------------------
+// ---- places: the genome's positions and the drawing's axis -----------------------------
 const genomic = (rel: number) => (locus ? locus.tss + locus.strand * rel : 0);
-
-function load(info: ProjectInfo["tracks"][number], region: Region, values: Float32Array[]): Loaded {
-  const n = values[0].length;
-  const mx = new Float32Array(n);
-  const mean = new Float32Array(n);
-  let top = 0;
-  for (let i = 0; i < n; i++) {
-    let logs = 0;
-    for (const row of values) {
-      if (row[i] > mx[i]) mx[i] = row[i];
-      logs += Math.log(Math.max(row[i], 1e-4));
-    }
-    mean[i] = Math.exp(logs / values.length);
-    if (mx[i] > top) top = mx[i];
-  }
-  return {
-    info, region, values, mx, mean, top: top || 1,
-    off: (region.tss - locus!.tss) * locus!.strand, dir: locus!.strand * region.strand,
-  };
-}
+const onAxis = (g: number) => (locus ? (g - locus.tss) * locus.strand : 0);
 function toAxis(a: number, b: number): [number, number] {
   return locus!.strand === 1 ? [a - locus!.tss, b - locus!.tss] : [locus!.tss - b, locus!.tss - a];
 }
+/** The genome's stretch `[start, end)` of a stretch of the axis. */
+function stretch(r0: number, r1: number): [number, number] {
+  const a = genomic(r0);
+  const b = genomic(r1);
+  return [Math.max(0, Math.floor(Math.min(a, b))), Math.ceil(Math.max(a, b)) + 1];
+}
+
+// ---- reading the landscape --------------------------------------------------------------
+function toField(out: AlongOut, info: TrackInfo, r0: number, r1: number): Field {
+  const G = out.groups;
+  // the positions of both kinds (most open, most changed) as one ascending list on the axis
+  const points = new Map<number, Float32Array>();
+  for (const [where, values] of [[out.open_at, out.open], [out.change_at, out.change]] as const) {
+    if (!where || !values) continue;
+    const at = ints(where);
+    const all = floats(values);
+    for (let i = 0; i < at.length; i++) points.set(onAxis(at[i]), all.subarray(i * G, (i + 1) * G));
+  }
+  const order = [...points.keys()].sort((a, b) => a - b);
+  const n = order.length;
+  const values = Array.from({ length: G }, () => new Float32Array(n));
+  const mx = new Float32Array(n);
+  const mean = new Float32Array(n);
+  order.forEach((p, i) => {
+    const row = points.get(p)!;
+    let logs = 0;
+    for (let g = 0; g < G; g++) {
+      values[g][i] = row[g];
+      if (row[g] > mx[i]) mx[i] = row[g];
+      logs += Math.log(Math.max(row[g], 1e-4));
+    }
+    mean[i] = Math.exp(logs / G);
+  });
+  return { level: out.level, r0, r1, step: info.step, at: Float64Array.from(order), values, mx, mean };
+}
+async function read(info: TrackInfo, r0: number, r1: number, bins: number): Promise<Field> {
+  const [start, end] = stretch(r0, r1);
+  const out = await get<AlongOut>(`tracks/${encodeURIComponent(info.id)}/along`, { chrom: locus!.chrom, start, end, bins });
+  return toField(out, info, r0, r1);
+}
+let fieldTimer = 0;
+/** Ask for the stretch in view (and half a view on either side) when what is held does not
+ *  cover it, or was read for another zoom. */
+function fields(): void {
+  if (!locus || scene.mode !== "whole") return;
+  const width = scene.v1 - scene.v0;
+  const stale = scene.tracks.some((t) => {
+    const f = t.field;
+    if (!f || f.r0 > scene.v0 || f.r1 < scene.v1) return true;
+    const was = asked.get(f) ?? width;
+    return f.level === 0 ? false : width < was / 1.7 || width > was * 1.7;
+  });
+  if (!stale) return;
+  window.clearTimeout(fieldTimer);
+  const here = locus;
+  fieldTimer = window.setTimeout(() => {
+    const r0 = Math.max(scene.extent[0], scene.v0 - width / 2);
+    const r1 = Math.min(scene.extent[1], scene.v1 + width / 2);
+    const columns = Math.round((layout ? layout.tx1 - layout.tx0 : 1000) * (window.devicePixelRatio || 1));
+    const bins = Math.round((columns * (r1 - r0)) / width);
+    for (const t of scene.tracks)
+      read(t.info, r0, r1, bins).then((f) => {
+        if (locus !== here) return;
+        asked.set(f, width);
+        t.field = f;
+        request();
+      }, () => undefined);
+  }, 70);
+}
+
+// ---- genes, motifs and bases of the stretch in view --------------------------------------
 function sitesOf(id: string, out: SitesOut): Sites {
   const pairs = out.starts.map((g, i) => [toAxis(g, g + out.width)[0], out.scores[i]] as [number, number]);
   pairs.sort((a, b) => a[0] - b[0]);
@@ -107,86 +168,70 @@ function sitesOf(id: string, out: SitesOut): Sites {
     lo: Math.min(...scores, Infinity), hi: Math.max(...scores, -Infinity),
   };
 }
-function span(): [number, number] {
-  const a = genomic(scene.extent[0]);
-  const b = genomic(scene.extent[1]);
-  return [Math.min(a, b), Math.max(a, b)];
-}
-async function loadMotifs(ids: string[]): Promise<void> {
-  if (!locus || !ids.length || !project.genome.sequence) return;
+let held = { genes: [0, 0] as [number, number], motifs: [0, 0] as [number, number], ids: "" };
+let aroundTimer = 0;
+function around(): void {
+  if (!locus) return;
+  const [a, b] = scene.mode === "open" ? scene.window : [scene.v0, scene.v1];
+  const width = b - a;
   const here = locus;
-  const [g0, g1] = span();
-  const found = await get<Record<string, SitesOut>>("motifs", { chrom: here.chrom, start: g0, end: g1, ids: ids.join(",") });
-  if (locus !== here) return;
-  for (const id of ids) {
-    if (!found[id] || !chosen.includes(id)) continue;
-    scene.motifs = scene.motifs.filter((m) => m.id !== id);
-    scene.motifs.push(sitesOf(id, found[id]));
-  }
-  scene.motifs.sort((a, b) => chosen.indexOf(a.id) - chosen.indexOf(b.id));
-  request();
-}
-
-async function open(gene: string, view?: [number, number]): Promise<void> {
-  const mine = ++opening;
-  tip.hidden = true;
-  scene.hover = null;
-  try {
-    const found = await get<Locus>("locus", { gene });
-    const windows = await Promise.all(
-      found.tracks.map((r) => get<{ region: Region; shape: number[]; values: string }>(`tracks/${encodeURIComponent(r.track)}/window`, { gene: r.id })),
-    );
-    if (mine !== opening) return;
-    locus = found;
-    scene.extent = found.window;
-    scene.tracks = found.tracks.map((r, i) => load(project.tracks.find((t) => t.id === r.track)!, windows[i].region, toRows(windows[i].values, windows[i].shape)));
+  const wantGenes = project.genome.genes && width <= GENES_BELOW;
+  scene.genesNote = project.genome.genes && !wantGenes ? `Genes show below ${length(GENES_BELOW)}` : "";
+  if (!wantGenes) {
     scene.genes = [];
-    scene.rowsKey = -1;
+    held.genes = [0, 0];
+  }
+  const wantMotifs = project.genome.sequence && chosen.length > 0 && width <= MOTIFS_BELOW;
+  scene.motifsNote = chosen.length && !wantMotifs && project.genome.sequence ? `Motif sites show below ${length(MOTIFS_BELOW)}` : "";
+  if (!wantMotifs) {
     scene.motifs = [];
-    scene.bases = null;
-    sequence = null;
-    scene.windows = openWindows(scene);
-    [scene.v0, scene.v1] = view ?? scene.extent;
-    note.hidden = scene.tracks.length > 0;
-    if (!scene.tracks.length) note.textContent = `No track here has ${found.gene.name}: its genes and motif sites are shown without one.`;
-    const recent = store.get<string[]>("recent", []).filter((g) => g !== found.gene.name);
-    store.set("recent", [found.gene.name, ...recent].slice(0, 8));
-    words();
-    recents();
-    request();
-    if (project.genome.genes) {
-      const [g0, g1] = span();
-      get<Transcript[]>("genes", { chrom: found.chrom, start: g0, end: g1 }).then((all) => {
-        if (locus !== found) return;
-        scene.genes = all.filter((t) => SHOWN_BIOTYPES.has(t.biotype) || t.gene_id === found.gene.id).map((t): Gene => {
+    held.motifs = [0, 0];
+  }
+  const needGenes = wantGenes && (held.genes[0] > a || held.genes[1] < b);
+  const needMotifs = wantMotifs && (held.motifs[0] > a || held.motifs[1] < b || held.ids !== chosen.join(","));
+  if (!needGenes && !needMotifs) return;
+  window.clearTimeout(aroundTimer);
+  aroundTimer = window.setTimeout(() => {
+    const r0 = Math.max(scene.extent[0], a - width / 2);
+    const r1 = Math.min(scene.extent[1], b + width / 2);
+    const [g0, g1] = stretch(r0, r1);
+    if (needGenes)
+      get<Transcript[]>("genes", { chrom: here.chrom, start: g0, end: g1 }).then((all) => {
+        if (locus !== here) return;
+        held.genes = [r0, r1];
+        scene.genes = all.filter((t) => SHOWN_BIOTYPES.has(t.biotype) || t.gene_id === here.gene.id).map((t): Gene => {
           const [start, end] = toAxis(t.start, t.end);
-          const flip = (xs: [number, number][]) => xs.map(([a, b]) => toAxis(a, b)).sort((p, q) => p[0] - q[0]);
-          return { name: t.name, start, end, exons: flip(t.exons), cds: flip(t.cds), forward: t.strand === found.strand, focus: t.gene_id === found.gene.id, row: 0, side: -1 };
+          const flip = (xs: [number, number][]) => xs.map(([p, q]) => toAxis(p, q)).sort((p, q) => p[0] - q[0]);
+          return { name: t.name, start, end, exons: flip(t.exons), cds: flip(t.cds), forward: t.strand === here.strand, focus: t.gene_id === here.gene.id };
         });
-        scene.rowsKey = -1;
+        request();
+      }, () => undefined);
+    if (needMotifs) {
+      const ids = chosen.join(",");
+      get<Record<string, SitesOut>>("motifs", { chrom: here.chrom, start: g0, end: g1, ids }).then((found) => {
+        if (locus !== here) return;
+        held.motifs = [r0, r1];
+        held.ids = ids;
+        scene.motifs = chosen.filter((id) => found[id]).map((id) => sitesOf(id, found[id]));
         request();
       }, () => undefined);
     }
-    void loadMotifs(chosen);
-  } catch (error) {
-    if (mine !== opening) return;
-    note.hidden = false;
-    note.textContent = error instanceof Error ? error.message : String(error);
-  }
+  }, 90);
 }
-
-// ---- the bases, close up --------------------------------------------------------------
 let basesTimer = 0;
 const PAIR: Record<string, string> = { A: "T", C: "G", G: "C", T: "A", N: "N" };
+function place(): void {
+  if (!sequence || !locus) return;
+  scene.bases = locus.strand === 1
+    ? { rel0: sequence.g0 - locus.tss, text: sequence.text }
+    : { rel0: locus.tss - sequence.g1, text: sequence.text.split("").reverse().map((c) => PAIR[c] ?? "N").join("") };
+}
 function bases(): void {
   if (!locus || !project.genome.sequence || scene.mode !== "whole" || scene.v1 - scene.v0 > 1500) {
     scene.bases = null;
     return;
   }
-  const a = genomic(scene.v0);
-  const b = genomic(scene.v1);
-  const g0 = Math.floor(Math.min(a, b));
-  const g1 = Math.ceil(Math.max(a, b));
+  const [g0, g1] = stretch(scene.v0, scene.v1);
   if (sequence && sequence.g0 <= g0 && sequence.g1 >= g1) {
     if (!scene.bases) place();
     return;
@@ -202,21 +247,66 @@ function bases(): void {
     }, () => undefined);
   }, 120);
 }
-function place(): void {
-  if (!sequence || !locus) return;
-  scene.bases = locus.strand === 1
-    ? { rel0: sequence.g0 - locus.tss, text: sequence.text }
-    : { rel0: locus.tss - sequence.g1, text: sequence.text.split("").reverse().map((c) => PAIR[c] ?? "N").join("") };
+
+// ---- opening a gene's surroundings ------------------------------------------------------
+async function open(gene: string, view?: [number, number], spot?: [number, number]): Promise<void> {
+  const mine = ++opening;
+  tip.hidden = true;
+  scene.hover = null;
+  try {
+    const found = await get<Locus>("locus", { gene });
+    if (mine !== opening) return;
+    locus = found;
+    const here = found;
+    scene.window = found.window;
+    // the axis runs along the whole chromosome, as far as some track reaches
+    const reach = Math.max(0, ...project.tracks.map((t) => t.chromosomes?.[found.chrom] ?? 0));
+    const ends = reach ? [onAxis(0), onAxis(reach)] : found.window;
+    scene.extent = [Math.min(ends[0], ends[1], found.window[0]), Math.max(ends[0], ends[1], found.window[1])];
+    scene.tracks = project.tracks.filter((t) => t.groups?.length && (t.chromosomes?.[found.chrom] || found.tracks.some((r) => r.track === t.id)))
+      .map((info) => ({ info, field: null, own: null }));
+    scene.genes = [];
+    scene.motifs = [];
+    scene.bases = null;
+    scene.windows = [found.window];
+    sequence = null;
+    held = { genes: [0, 0], motifs: [0, 0], ids: "" };
+    const at = spot ? ([onAxis(spot[0]), onAxis(spot[1])].sort((a, b) => a - b) as [number, number]) : view;
+    [scene.v0, scene.v1] = at ?? found.window;
+    note.hidden = scene.tracks.length > 0;
+    if (!scene.tracks.length) note.textContent = `No track reaches the chromosome of ${found.gene.name}: its genes and motif sites are shown without one.`;
+    const recent = store.get<string[]>("recent", []).filter((g) => g !== found.gene.name);
+    store.set("recent", [found.gene.name, ...recent].slice(0, 8));
+    words();
+    recents();
+    request();
+    // the gene's own window, the model's values: what the stretches view and the first look show
+    for (const t of scene.tracks)
+      read(t.info, found.window[0], found.window[1], 4000).then((f) => {
+        if (locus !== here) return;
+        t.own = f;
+        scene.windows = openWindows(scene);
+        words();
+        request();
+      }, () => undefined);
+  } catch (error) {
+    if (mine !== opening) return;
+    note.hidden = false;
+    note.textContent = error instanceof Error ? error.message : String(error);
+  }
 }
 
-// ---- drawing and the words around it --------------------------------------------------
+// ---- drawing and the words around it ----------------------------------------------------
 let raf = 0;
 function request(): void {
   if (raf) return;
   raf = requestAnimationFrame(() => {
     raf = 0;
+    if (!locus) return;
+    fields();
+    around();
     bases();
-    layout = locus ? draw(cv, stage, scene) : null;
+    layout = draw(cv, stage, scene);
   });
 }
 function refLabel(trackId: string): string {
@@ -227,13 +317,12 @@ function refLabel(trackId: string): string {
 }
 function words(): void {
   if (!locus) return;
-  const [e0, e1] = scene.extent;
-  const [g0, g1] = span();
-  // in a host's frame the host names the project: the gene alone
   const framed = document.documentElement.dataset.framed === "true";
+  // in a host's frame the host names the project: the gene alone
   $("headline").innerHTML = `<em>${esc(locus.gene.name)}</em>${framed ? "" : ` <span>· ${esc(project.title)}</span>`}`;
-  $("coords").textContent = `${locus.chrom}:${num(g0)}–${num(g1)} · ${project.genome.name} · ${locus.strand === 1 ? "forward" : "reverse"} strand, drawn in the gene's direction · start at ${num(locus.tss)}`;
-  // a track that has no window here has nothing to colour
+  const [a, b] = scene.mode === "open" ? scene.window : [scene.v0, scene.v1];
+  const [g0, g1] = stretch(a, b);
+  $("coords").textContent = `${locus.chrom}:${num(g0)}–${num(g1 - 1)} · ${project.genome.name} · drawn in the direction of ${locus.gene.name} (${locus.strand === 1 ? "forward" : "reverse"} strand)`;
   for (const t of project.tracks) {
     const field = document.getElementById(`ref-${t.id}`)?.parentElement;
     if (field) field.hidden = !scene.tracks.some((x) => x.info.id === t.id);
@@ -241,19 +330,20 @@ function words(): void {
   const first = scene.tracks[0];
   $("legend-less").textContent = first ? `less open than ${refLabel(first.info.id)}` : "less open";
   const width = scene.v1 - scene.v0;
-  const step = width >= 20000 ? 1000 : width >= 2000 ? 100 : 10;
+  const step = width >= 2e6 ? 100000 : width >= 20000 ? 1000 : width >= 2000 ? 100 : 10;
   if (scene.mode === "whole") {
-    $("readout").textContent = `${kb(scene.v0, step)} to ${kb(scene.v1, step)} · ${width >= 1000 ? `${(width / 1000).toFixed(width >= 20000 ? 0 : 1)} kb` : `${Math.round(width)} bp`}`;
-    $("hint").textContent = "Scroll over the tracks to zoom, drag to move, double-click to zoom in. With the keyboard: arrows, + and −.";
+    $("readout").textContent = `${dist(scene.v0, step)} to ${dist(scene.v1, step)} · ${length(width)}`;
+    $("hint").textContent = "Scroll over the tracks to zoom, drag to move along the chromosome, double-click to zoom in. With the keyboard: arrows, + and −, 0 for the gene's surroundings.";
   } else {
     let total = 0;
     for (const r of scene.windows) total += r[1] - r[0];
-    $("readout").textContent = `${scene.windows.length} open stretches · ${(total / 1000).toFixed(1)} of ${Math.round((e1 - e0) / 1000)} kb`;
-    $("hint").textContent = "Only the stretches where some group is open, side by side; the bands over the genes show where each lies. Click a stretch to look at it in the whole window.";
+    $("readout").textContent = `${scene.windows.length} open stretches · ${(total / 1000).toFixed(1)} of ${Math.round((scene.window[1] - scene.window[0]) / 1000)} kb`;
+    $("hint").textContent = "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Click a stretch to look at it on the chromosome.";
   }
   $<HTMLButtonElement>("zin").disabled = scene.mode !== "whole" || width <= MINSPAN;
-  $<HTMLButtonElement>("zout").disabled = $<HTMLButtonElement>("zall").disabled = scene.mode !== "whole" || width >= e1 - e0;
-  for (const b of Array.from($("mode").children) as HTMLElement[]) b.setAttribute("aria-pressed", String(b.dataset.mode === scene.mode));
+  $<HTMLButtonElement>("zout").disabled = scene.mode !== "whole" || width >= scene.extent[1] - scene.extent[0];
+  $<HTMLButtonElement>("zall").disabled = scene.mode !== "whole" || (scene.v0 === scene.window[0] && scene.v1 === scene.window[1]);
+  for (const el of Array.from($("mode").children) as HTMLElement[]) el.setAttribute("aria-pressed", String(el.dataset.mode === scene.mode));
   cv.classList.toggle("pick", scene.mode === "open");
   remember();
 }
@@ -276,13 +366,13 @@ function setView(a: number, b: number): void {
   words();
   request();
 }
-function zoom(factor: number, around?: number): void {
+function zoom(factor: number, centre?: number): void {
   if (scene.mode !== "whole") return;
-  const c = around ?? (scene.v0 + scene.v1) / 2;
+  const c = centre ?? (scene.v0 + scene.v1) / 2;
   setView(c - (c - scene.v0) * factor, c + (scene.v1 - c) * factor);
 }
 
-// ---- controls -------------------------------------------------------------------------
+// ---- controls ---------------------------------------------------------------------------
 function references(): void {
   const box = $("refs");
   box.innerHTML = "";
@@ -291,7 +381,7 @@ function references(): void {
     const field = document.createElement("div");
     field.className = "field";
     const id = `ref-${t.id}`;
-    field.innerHTML = `<label class="lab" for="${esc(id)}">Coloured against${project.tracks.length > 1 ? ` · ${esc(t.label)}` : ""}</label>`;
+    field.innerHTML = `<label class="lab" for="${esc(id)}">Compare with${project.tracks.length > 1 ? ` · ${esc(t.label)}` : ""}</label>`;
     const select = document.createElement("select");
     select.id = id;
     for (const g of [...t.groups, { id: "mean", label: "The mean of the groups" }]) {
@@ -336,7 +426,6 @@ function motifChips(): void {
     b.innerHTML = `${esc(m.name)}<span class="x" aria-hidden="true">×</span>`;
     b.onclick = () => {
       chosen = chosen.filter((x) => x !== id);
-      scene.motifs = scene.motifs.filter((x) => x.id !== id);
       store.set("motifs", chosen);
       motifChips();
       remember();
@@ -350,7 +439,7 @@ function motifChips(): void {
 function finder<T>(input: HTMLInputElement, menu: HTMLElement, find: (text: string) => Promise<T[]> | T[], row: (item: T) => string, pick: (item: T) => void): void {
   let items: T[] = [];
   let at = 0;
-  let asked = 0;
+  let turn = 0;
   const show = () => {
     menu.innerHTML = items.length ? "" : `<div class="none">Nothing by that name</div>`;
     items.forEach((item, i) => {
@@ -376,16 +465,16 @@ function finder<T>(input: HTMLInputElement, menu: HTMLElement, find: (text: stri
   };
   input.addEventListener("input", () => {
     const text = input.value.trim();
-    const mine = ++asked;
+    const mine = ++turn;
     if (!text) {
       menu.hidden = true;
       return;
     }
     window.setTimeout(async () => {
-      if (mine !== asked) return;
+      if (mine !== turn) return;
       try {
         const found = await find(text);
-        if (mine !== asked) return;
+        if (mine !== turn) return;
         items = found;
         at = 0;
         show();
@@ -408,7 +497,64 @@ function finder<T>(input: HTMLInputElement, menu: HTMLElement, find: (text: stri
   input.addEventListener("blur", () => window.setTimeout(() => (menu.hidden = true), 120));
 }
 
-// ---- the pointer ----------------------------------------------------------------------
+// ---- the largest changes in the genome ----------------------------------------------------
+let shown = 12;
+async function changes(): Promise<void> {
+  const t = project.tracks.find((x) => x.groups?.length > 1 && Object.keys(x.chromosomes ?? {}).length);
+  const box = $("changes");
+  box.hidden = !t;
+  if (!t) return;
+  const group = $<HTMLSelectElement>("chg-group");
+  const ref = $<HTMLSelectElement>("chg-ref");
+  if (!group.options.length) {
+    for (const g of t.groups) group.add(new Option(g.label, g.id));
+    for (const g of [...t.groups, { id: "mean", label: "The mean of the groups" }]) ref.add(new Option(g.label, g.id));
+    ref.value = scene.ref[t.id] ?? t.reference;
+    group.value = t.groups.find((g) => g.id !== ref.value)?.id ?? t.groups[0].id;
+    group.onchange = ref.onchange = () => {
+      shown = 12;
+      void changes();
+    };
+    $("chg-more").onclick = () => {
+      shown += 24;
+      void changes();
+    };
+  }
+  const list = $("chg-list");
+  if (group.value === ref.value) {
+    list.innerHTML = `<div class="none">A group compared with itself has no changes.</div>`;
+    $("chg-more").hidden = true;
+    return;
+  }
+  try {
+    const found = await get<Change[]>(`tracks/${encodeURIComponent(t.id)}/changes`, { group: group.value, reference: ref.value, limit: 200 });
+    list.innerHTML = "";
+    const ramp = layout?.ramp;
+    for (const c of found.slice(0, shown)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      const times = c.fold >= 1 ? `${c.fold.toFixed(1)}× more open` : `${(1 / c.fold).toFixed(1)}× less open`;
+      const colour = ramp ? ramp[rampIndex(c.fold, 1)] : "transparent";
+      b.innerHTML = `<i style="background:${colour}"></i><span class="g">${esc(c.gene || c.chrom)}</span><span class="f">${times}</span><span class="p">${esc(c.chrom)}:${num(c.at)}</span>`;
+      b.title = `${c.chrom}:${num(c.start)}–${num(c.end)}`;
+      b.onclick = () => {
+        const pad = Math.max(2500, (c.end - c.start) * 3);
+        scene.ref[t.id] = ref.value;
+        const select = document.getElementById(`ref-${t.id}`) as HTMLSelectElement | null;
+        if (select) select.value = ref.value;
+        scene.mode = "whole";
+        if (c.gene) void open(c.gene, undefined, [c.start - pad, c.end + pad]);
+        cv.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      };
+      list.appendChild(b);
+    }
+    $("chg-more").hidden = found.length <= shown;
+  } catch (error) {
+    list.innerHTML = `<div class="none">${esc(error instanceof Error ? error.message : String(error))}</div>`;
+  }
+}
+
+// ---- the pointer --------------------------------------------------------------------------
 function locate(x: number) {
   if (!layout) return null;
   for (const s of layout.segs) if (x >= s.x0 && x <= s.x1) return { s, pos: P(s, x) };
@@ -424,18 +570,25 @@ function showTip(x: number, y: number): void {
   }
   scene.hover = x;
   const pos = hit.pos;
+  const perPixel = (hit.s.b - hit.s.a) / (hit.s.x1 - hit.s.x0);
   const close = Math.abs(pos) < 25;
-  let html = `<div class="pos"><b>${close ? "At the start" : kb(pos, 10)}</b>${close ? "" : " from the start"}<span>${locus.chrom}:${num(genomic(pos))}</span></div><table>`;
+  let html = `<div class="pos"><b>${close ? "At the start" : dist(pos, perPixel > 2000 ? 1000 : 10)}</b>${close ? "" : " from the start"}<span>${locus.chrom}:${num(genomic(pos))}</span></div><table>`;
   for (const t of scene.tracks) {
+    const f = scene.mode === "open" ? t.own : (t.field ?? t.own);
     if (scene.tracks.length > 1) html += `<tr><th colspan="3">${esc(t.info.label)}</th></tr>`;
-    const r = at(t, refArray(t, scene.ref[t.info.id]), pos);
+    const i = f ? nearest(f, pos, Math.max(f.level || f.step, 3 * perPixel)) : -1;
+    if (!f || i < 0) {
+      html += `<tr><td colspan="3" class="r" style="text-align:left">nothing modelled here</td></tr>`;
+      continue;
+    }
+    const r = refValues(f, t.info, scene.ref[t.info.id])[i];
     t.info.groups.forEach((g, gi) => {
-      const value = at(t, t.values[gi], pos);
-      let ratio = "grey line";
+      const value = f.values[gi][i];
+      let ratio = "";
       if (g.id !== scene.ref[t.info.id]) {
         if (Math.max(value, r) < 0.15) ratio = "–";
         else {
-          const q = value / Math.max(r, 1e-4);
+          const q = (value + 0.03) / (r + 0.03);
           ratio = `<i class="sw" style="background:${layout!.ramp[rampIndex(value, r)]}"></i>${q >= 10 ? q.toFixed(0) : q.toFixed(q >= 1 ? 1 : 2)}×`;
         }
       }
@@ -443,7 +596,7 @@ function showTip(x: number, y: number): void {
     });
   }
   html += "</table>";
-  const reach = Math.max(8, (3 * (hit.s.b - hit.s.a)) / (hit.s.x1 - hit.s.x0));
+  const reach = Math.max(8, 3 * perPixel);
   const near = scene.motifs.filter((m) => m.at.some((q) => q <= pos + reach && q + m.width >= pos - reach)).map((m) => m.name);
   if (near.length) html += `<div class="sites">Sites here: ${esc(near.join(", "))}</div>`;
   tip.innerHTML = html;
@@ -554,25 +707,25 @@ cv.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight") setView(scene.v0 + width * 0.15, scene.v1 + width * 0.15);
   else if (e.key === "+" || e.key === "=") zoom(0.6);
   else if (e.key === "-" || e.key === "_") zoom(1 / 0.6);
-  else if (e.key === "0") setView(scene.extent[0], scene.extent[1]);
+  else if (e.key === "0") setView(scene.window[0], scene.window[1]);
   else return;
   e.preventDefault();
 });
 $("zin").onclick = () => zoom(0.5);
 $("zout").onclick = () => zoom(2);
-$("zall").onclick = () => setView(scene.extent[0], scene.extent[1]);
-for (const b of Array.from($("mode").children) as HTMLElement[])
-  b.onclick = () => {
-    scene.mode = b.dataset.mode as Scene["mode"];
+$("zall").onclick = () => setView(scene.window[0], scene.window[1]);
+for (const el of Array.from($("mode").children) as HTMLElement[])
+  el.onclick = () => {
+    scene.mode = el.dataset.mode as Scene["mode"];
     scene.hover = null;
     tip.hidden = true;
     words();
     request();
   };
 
-// ---- start ----------------------------------------------------------------------------
+// ---- start --------------------------------------------------------------------------------
 async function start(): Promise<void> {
-  const want = asked();
+  const want = wanted();
   const theme = want.get("theme");
   if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
   if (window.self !== window.top) document.documentElement.dataset.framed = "true";
@@ -584,6 +737,7 @@ async function start(): Promise<void> {
     return;
   }
   document.title = `${project.title} · patinir`;
+  $("zall").textContent = "The gene";
   for (const t of project.tracks) scene.ref[t.id] = t.reference;
   for (const pair of (want.get("ref") ?? "").split(";")) {
     const [track, group] = pair.split(":");
@@ -618,7 +772,7 @@ async function start(): Promise<void> {
       store.set("motifs", chosen);
       motifChips();
       remember();
-      void loadMotifs([m.id]);
+      request();
     },
   );
 
@@ -627,15 +781,16 @@ async function start(): Promise<void> {
   if (gene) await open(gene, view && view.length === 2 && view.every(Number.isFinite) ? [view[0], view[1]] : undefined);
   else {
     note.hidden = false;
-    note.textContent = "Type a gene's name above to open its locus.";
+    note.textContent = "Type a gene's name above to open its surroundings.";
   }
   if ("ResizeObserver" in window) new ResizeObserver(request).observe(stage);
   else (window as Window).addEventListener("resize", request);
   window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", request);
   new MutationObserver(request).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   window.addEventListener("hashchange", () => {
-    const now = asked().get("gene");
+    const now = wanted().get("gene");
     if (now && locus && now !== locus.gene.name) void open(now);
   });
+  window.setTimeout(() => void changes(), 400);
 }
 void start();

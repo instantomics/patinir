@@ -38,7 +38,7 @@
         </div>
         <div class="legend" aria-hidden="true">
           <span id="legend-less">less open</span>
-          <span class="mono">¼×</span><span class="ramp"></span><span class="mono">4×</span>
+          <span class="mono">½×</span><span class="ramp"></span><span class="mono">2×</span>
           <span>more open</span>
         </div>
       </section>
@@ -58,6 +58,17 @@
         </div>
       </section>
       <p class="hint" id="hint"></p>
+
+      <section class="changes" id="changes" hidden>
+        <div class="changes-head">
+          <span class="lab">Largest changes in the genome</span>
+          <select id="chg-group" aria-label="The group that changed"></select>
+          <span class="vs">compared with</span>
+          <select id="chg-ref" aria-label="Compared with"></select>
+        </div>
+        <div class="changes-list" id="chg-list"></div>
+        <button type="button" class="btn" id="chg-more" hidden>Show more</button>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

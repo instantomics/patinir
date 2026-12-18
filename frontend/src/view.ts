@@ -1,24 +1,35 @@
 /**
- * The drawing: a locus as a stack of tracks on one canvas, all on one x axis.
+ * The drawing: a stretch of a chromosome as a stack of tracks on one canvas, on one x axis.
  *
- * Positions are counted from the locus's gene start, in the gene's direction (`rel`): what
- * lies before the gene is negative whichever strand it is on. A track's own window may be
- * placed a little differently (its model chose another start for the gene), so each loaded
- * track says where its values lie on that axis (`off`, `dir`).
+ * Positions are counted from the gene the viewer was opened on, in that gene's direction
+ * (`rel`): before the gene is negative whichever strand it is on, and the axis runs on along
+ * the whole chromosome.
+ *
+ * What matters in a row is the **change**: where a group is more or less open than the group it
+ * is compared with. The change carries the colour and the weight (the filled difference, and a
+ * strip under the row that shows it at any zoom); the landscape itself is drawn quietly.
  */
-import type { Region, TrackInfo } from "./api";
+import type { TrackInfo } from "./api";
 
-export interface Loaded {
-  info: TrackInfo;
-  region: Region;
-  /** rel of value i = off + dir * (window[0] + i * step) */
-  off: number;
-  dir: number;
+/** What was read of a track for a stretch: positions on the axis and a value a group at each. */
+export interface Field {
+  /** 0: the model's own values; else the width in bp of the bins it was read at */
+  level: number;
+  r0: number;
+  r1: number;
+  step: number;
+  at: Float64Array;
   values: Float32Array[];
-  /** per position, the most open group; and the groups' mean as ChromatinHD takes it (of the logs) */
+  /** per position: the most open group, and the groups' mean as ChromatinHD takes it (of the logs) */
   mx: Float32Array;
   mean: Float32Array;
-  top: number;
+}
+export interface TrackState {
+  info: TrackInfo;
+  /** the stretch in view, at the zoom it was read for */
+  field: Field | null;
+  /** the opened gene's own window, the model's values */
+  own: Field | null;
 }
 export interface Gene {
   name: string;
@@ -28,35 +39,32 @@ export interface Gene {
   cds: [number, number][];
   forward: boolean;
   focus: boolean;
-  row: number;
-  /** where its name goes when all of the window shows: before it (-1) or, with no room there, after it */
-  side: number;
 }
 export interface Sites {
   id: string;
   name: string;
   width: number;
-  /** left edges on the axis, ascending, with their scores */
   at: number[];
   score: number[];
   lo: number;
   hi: number;
 }
 export interface Scene {
+  /** the whole chromosome on the axis, and the opened gene's window */
   extent: [number, number];
-  tracks: Loaded[];
+  window: [number, number];
+  tracks: TrackState[];
   genes: Gene[];
-  rowsKey: number;
-  rowsN: number;
+  genesNote: string;
   motifs: Sites[];
-  /** per track, the group the others are coloured against, or "mean" */
+  motifsNote: string;
+  /** per track, the group the others are compared with, or "mean" */
   ref: Record<string, string>;
   mode: "whole" | "open";
   v0: number;
   v1: number;
   hover: number | null;
   windows: [number, number][];
-  /** bases left to right from `rel0`, as the gene's strand reads */
   bases: { rel0: number; text: string } | null;
 }
 export interface Seg {
@@ -80,44 +88,50 @@ const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace';
 const F = (weight: number, px: number, italic = false) => `${italic ? "italic " : ""}${weight} ${px}px ${SANS}`;
 const FM = (px: number) => `400 ${px}px ${MONO}`;
-const LOG4 = Math.log(4);
+const GENE_ROWS = 4;
 
-/** Where a position lies among a track's values (a fraction between two of them). */
-export function index(t: Loaded, rel: number): number {
-  return ((rel - t.off) / t.dir - t.info.window[0]) / t.info.step;
+export function refValues(f: Field, info: TrackInfo, ref: string | undefined): Float32Array {
+  if (ref === "mean") return f.mean;
+  const gi = info.groups.findIndex((g) => g.id === ref);
+  return f.values[gi < 0 ? 0 : gi];
 }
-export function at(t: Loaded, values: Float32Array, rel: number): number {
-  const c = index(t, rel);
-  if (c < 0 || c > values.length - 1) return 0;
-  const i0 = Math.floor(c);
-  const i1 = Math.min(values.length - 1, i0 + 1);
-  const f = c - i0;
-  return values[i0] * (1 - f) + values[i1] * f;
+/** The position of a field nearest to a place, if one is near enough to stand for it. */
+export function nearest(f: Field, rel: number, reach: number): number {
+  let lo = 0;
+  let hi = f.at.length - 1;
+  if (hi < 0) return -1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (f.at[mid] < rel) lo = mid + 1;
+    else hi = mid;
+  }
+  const best = lo > 0 && Math.abs(f.at[lo - 1] - rel) < Math.abs(f.at[lo] - rel) ? lo - 1 : lo;
+  return Math.abs(f.at[best] - rel) <= reach ? best : -1;
 }
-export function refArray(t: Loaded, ref: string | undefined): Float32Array {
-  if (ref === "mean") return t.mean;
-  const gi = t.info.groups.findIndex((g) => g.id === ref);
-  return t.values[gi < 0 ? 0 : gi];
+/** How many times more (or less) open: 0 to 64, 32 is the same, full colour at 2-fold. */
+export function rampIndex(v: number, r: number): number {
+  const t = Math.log2((v + 0.03) / (r + 0.03));
+  return Math.round((Math.max(-1, Math.min(1, t)) + 1) * 32);
 }
 
-/** The stretches where some group of some track is open, with a margin, near ones joined. */
+/** The stretches of the opened gene's window where some group of some track is open. */
 export function openWindows(scene: Scene): [number, number][] {
-  const [e0, e1] = scene.extent;
+  const [e0, e1] = scene.window;
   const pad = 400;
   const join = 1000;
   const runs: [number, number][] = [[-1000, 1000]];
   for (const t of scene.tracks) {
-    const cut = Math.max(0.6, 0.2 * t.top);
-    const n = t.mx.length;
-    const where = (i: number) => t.off + t.dir * (t.info.window[0] + i * t.info.step);
+    const f = t.own;
+    if (!f || !f.at.length) continue;
+    let top = 0;
+    for (let i = 0; i < f.mx.length; i++) if (f.mx[i] > top) top = f.mx[i];
+    const cut = Math.max(0.6, 0.2 * top);
     let s = -1;
-    for (let i = 0; i < n; i++) {
-      const on = t.mx[i] >= cut;
+    for (let i = 0; i < f.at.length; i++) {
+      const on = f.mx[i] >= cut;
       if (on && s < 0) s = i;
-      if (s >= 0 && (!on || i === n - 1)) {
-        const a = where(s);
-        const b = where(on ? i : i - 1);
-        runs.push([Math.min(a, b) - pad, Math.max(a, b) + pad]);
+      if (s >= 0 && (!on || i === f.at.length - 1)) {
+        runs.push([f.at[s] - pad, f.at[on ? i : i - 1] + pad]);
         s = -1;
       }
     }
@@ -135,16 +149,25 @@ export function openWindows(scene: Scene): [number, number][] {
   return out;
 }
 
-export function kb(p: number, step: number): string {
+/** A distance from the gene's start, as a ruler says it: +12.5 kb, −3 Mb. */
+export function dist(p: number, step: number): string {
   if (Math.abs(p) < 0.5) return "TSS";
+  const sign = p < 0 ? "−" : "+";
+  if (step >= 100_000) {
+    const v = Math.abs(p) / 1e6;
+    return `${sign}${v.toFixed(step >= 1e6 ? 0 : 1)} Mb`;
+  }
   let digits = step >= 1000 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3;
   const v = Math.abs(p) / 1000;
   if (step >= 1000 && v !== Math.round(v)) digits = 1;
-  return `${p < 0 ? "−" : "+"}${v.toFixed(digits)} kb`;
+  return `${sign}${v.toFixed(digits)} kb`;
 }
 function niceStep(raw: number): number {
-  for (const s of [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]) if (s >= raw) return s;
-  return 50000;
+  let unit = 10;
+  for (;;) {
+    for (const m of [1, 2, 5]) if (m * unit >= raw) return m * unit;
+    unit *= 10;
+  }
 }
 function niceValue(v: number): number {
   const p = Math.pow(10, Math.floor(Math.log10(v)));
@@ -157,10 +180,6 @@ function rgb(hex: string): number[] {
 }
 const mix = (a: number[], b: number[], t: number) =>
   `rgb(${[0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)).join(",")})`;
-export function rampIndex(v: number, r: number): number {
-  const t = Math.log(Math.max(v, 1e-4) / Math.max(r, 1e-4)) / LOG4;
-  return Math.round((Math.max(-1, Math.min(1, t)) + 1) * 32);
-}
 
 function segments(scene: Scene, x0: number, x1: number): Seg[] {
   if (scene.mode === "whole") return [{ a: scene.v0, b: scene.v1, x0, x1 }];
@@ -174,36 +193,6 @@ function segments(scene: Scene, x0: number, x1: number): Seg[] {
     x = s.x1 + gap;
     return s;
   });
-}
-
-function geneRows(ctx: CanvasRenderingContext2D, scene: Scene, width: number): number {
-  const key = Math.round(width);
-  if (scene.rowsKey === key) return scene.rowsN;
-  ctx.font = F(500, 11, true);
-  const s = { a: scene.extent[0], b: scene.extent[1], x0: 0, x1: width };
-  const rows: [number, number][][] = [];
-  const ordered = scene.genes.slice().sort((a, b) => Number(b.focus) - Number(a.focus) || a.start - b.start);
-  for (const t of ordered) {
-    const lw = ctx.measureText(t.name).width + 24;
-    const x0 = Math.max(0, X(s, t.start));
-    const x1 = Math.min(width, X(s, t.end));
-    t.side = x0 - lw >= 0 ? -1 : 1;
-    const a = t.side < 0 ? x0 - lw : x0 - 2;
-    const b = t.side < 0 ? x1 + 8 : x1 + lw;
-    let r = 0;
-    for (; ; r++) {
-      if (!rows[r]) {
-        rows[r] = [];
-        break;
-      }
-      if (rows[r].every((e) => b < e[0] || a > e[1])) break;
-    }
-    rows[r].push([a, b]);
-    t.row = r;
-  }
-  scene.rowsKey = key;
-  scene.rowsN = Math.max(1, rows.length);
-  return scene.rowsN;
 }
 
 function wrap(ctx: CanvasRenderingContext2D, text: string, width: number, font: string): string[] {
@@ -221,6 +210,47 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, width: number, font: 
   return lines;
 }
 
+/** Per column of a segment: the landscape (at the column's most open position) and the change
+ *  (at the position where this group differs most from the one it is compared with). */
+function columns(f: Field, s: Seg, cols: number, val: Float32Array, ref: Float32Array) {
+  const out = {
+    has: new Uint8Array(cols), v: new Float32Array(cols), r: new Float32Array(cols),
+    cv: new Float32Array(cols), cr: new Float32Array(cols),
+  };
+  const bp = (s.b - s.a) / cols;
+  const n = f.at.length;
+  let i = 0;
+  while (i < n && f.at[i] < s.a) i++;
+  for (let k = 0; k < cols; k++) {
+    const pb = s.a + (k + 1) * bp;
+    let open = -1;
+    let change = -1;
+    let most = -1;
+    for (; i < n && f.at[i] < pb; i++) {
+      if (open < 0 || f.mx[i] > f.mx[open]) open = i;
+      const d = Math.abs(val[i] - ref[i]);
+      if (d > most) {
+        most = d;
+        change = i;
+      }
+    }
+    if (open >= 0) {
+      out.has[k] = 1;
+      out.v[k] = val[open];
+      out.r[k] = ref[open];
+      out.cv[k] = val[change];
+      out.cr[k] = ref[change];
+    } else if (f.level === 0 && i > 0 && i < n && f.at[i] - f.at[i - 1] <= 1.5 * f.step) {
+      // closer than the model's own step: between two of its values
+      const t = (pb - bp / 2 - f.at[i - 1]) / (f.at[i] - f.at[i - 1]);
+      out.has[k] = 1;
+      out.v[k] = out.cv[k] = val[i - 1] * (1 - t) + val[i] * t;
+      out.r[k] = out.cr[k] = ref[i - 1] * (1 - t) + ref[i] * t;
+    }
+  }
+  return out;
+}
+
 export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): Layout | null {
   const ctx = cv.getContext("2d");
   const W = stage.clientWidth;
@@ -229,16 +259,16 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const v = (name: string) => css.getPropertyValue(name).trim();
   const C = {
     ink: v("--ink"), ink2: v("--ink-2"), ink3: v("--ink-3"), rule: v("--rule"), well: v("--well"),
-    panel: v("--panel"), lo: v("--lo"), mid: v("--mid"), hi: v("--hi"),
+    panel: v("--panel"), lo: v("--lo"), hi: v("--hi"),
     base: { A: v("--a"), C: v("--c"), G: v("--g"), T: v("--t") } as Record<string, string>,
   };
   const lo = rgb(C.lo);
-  const mid = rgb(C.mid);
+  const well = rgb(C.well);
   const hi = rgb(C.hi);
   const ramp: string[] = [];
   for (let i = 0; i <= 64; i++) {
     const t = i / 32 - 1;
-    ramp.push(t < 0 ? mix(mid, lo, Math.pow(-t, 0.8)) : mix(mid, hi, Math.pow(t, 0.8)));
+    ramp.push(Math.abs(t) < 0.07 ? C.well : mix(well, t < 0 ? lo : hi, 0.4 + 0.6 * Math.abs(t)));
   }
 
   const narrow = W < 560;
@@ -247,44 +277,47 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const tx1 = W - 1;
   const open = scene.mode === "open";
   const top: Seg = open
-    ? { a: scene.extent[0], b: scene.extent[1], x0: tx0, x1: tx1 }
+    ? { a: scene.window[0], b: scene.window[1], x0: tx0, x1: tx1 }
     : { a: scene.v0, b: scene.v1, x0: tx0, x1: tx1 };
   const segs = segments(scene, tx0, tx1);
   const perBase = (tx1 - tx0) / (scene.v1 - scene.v0);
   const showBases = !open && !!scene.bases && perBase >= 2;
-  const nrows = scene.genes.length ? geneRows(ctx, scene, tx1 - tx0) : 0;
-  const TH = narrow ? 66 : 78;
+  const TH = narrow ? 62 : 72;
+  const STRIP = 8;
   const MH = 17;
   const several = scene.tracks.length > 1;
+  const showGenes = scene.genes.length > 0 || !!scene.genesNote;
 
   // where everything goes, top to bottom
   let y = 26;
   const ruler = { y: 0, h: 26 };
-  const genes = { y, h: nrows ? nrows * 19 + 8 : 0 };
+  const genes = { y, h: scene.genes.length ? GENE_ROWS * 18 + 8 : showGenes ? 24 : 0 };
   y += genes.h;
   const seq = { y: y + 2, h: showBases ? 15 : 0 };
   if (showBases) y += 19;
   const rib = { y, h: open ? 34 : 0 };
   y += open ? 34 : 8;
-  const rows: { t: Loaded; gi: number; y: number; h: number }[] = [];
-  const titles: { t: Loaded; y: number }[] = [];
+  const rows: { t: TrackState; gi: number; y: number; isRef: boolean }[] = [];
+  const titles: { t: TrackState; y: number }[] = [];
   for (const t of scene.tracks) {
     if (several) {
       titles.push({ t, y });
       y += 18;
     }
-    t.info.groups.forEach((_, gi) => {
-      rows.push({ t, gi, y, h: TH });
-      y += TH + 6;
+    t.info.groups.forEach((g, gi) => {
+      const isRef = g.id === scene.ref[t.info.id];
+      rows.push({ t, gi, y, isRef });
+      y += TH + (isRef ? 0 : STRIP + 2) + 8;
     });
-    y += 4;
+    y += 2;
   }
   const motifRows = scene.motifs.map((m, i) => ({ m, y: y + i * MH, h: MH - 4 }));
   y += scene.motifs.length * MH;
+  const motifNote = { y: y + 12 };
+  if (scene.motifsNote && !scene.motifs.length) y += 18;
   const segax = { y: y + 2 };
   if (open) y += 20;
   const height = y + 4;
-  const tracksTop = rows.length ? rows[0].y - (several ? 18 : 0) : motifRows.length ? motifRows[0].y : height;
 
   const dpr = window.devicePixelRatio || 1;
   const cw = Math.round(W * dpr);
@@ -329,7 +362,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   ctx.stroke();
   for (let p = Math.ceil(top.a / step) * step; p <= top.b + 1e-6; p += step) {
     const x = X(top, p);
-    const lab = kb(p, step);
+    const lab = dist(p, step);
     const lw = ctx.measureText(lab).width;
     ctx.strokeStyle = C.ink3;
     ctx.beginPath();
@@ -343,7 +376,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.font = F(400, 11);
     ctx.fillStyle = C.ink3;
     ctx.fillText("from the start", 0, ruler.h - 9);
-    if (nrows) ctx.fillText("Genes", 0, genes.y + 17);
+    if (showGenes) ctx.fillText("Genes", 0, genes.y + 17);
     if (showBases) ctx.fillText("Sequence", 0, seq.y + 11);
   }
 
@@ -369,23 +402,46 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.globalAlpha = 1;
   }
 
-  // genes: each one's canonical transcript, exons as boxes, the coding part taller
-  if (nrows)
+  // genes: each one's canonical transcript, exons as boxes, the coding part taller; a name
+  // where there is room for it (the opened gene first, then the longest)
+  if (showGenes)
     clip(tx0, genes.y, tx1 - tx0, genes.h, () => {
-      for (const t of scene.genes) {
-        const x0 = X(top, t.start);
-        const x1 = X(top, t.end);
-        if (x1 < tx0 || x0 > tx1) continue;
-        const yy = genes.y + 6 + t.row * 19 + 8;
+      if (!scene.genes.length) {
+        ctx.font = F(400, 11);
+        ctx.fillStyle = C.ink3;
+        ctx.fillText(scene.genesNote, tx0 + 4, genes.y + 17);
+        return;
+      }
+      ctx.font = F(500, 11, true);
+      const taken: [number, number][][] = Array.from({ length: GENE_ROWS }, () => []);
+      const free = (r: number, a: number, b: number) => taken[r].every((e) => b < e[0] || a > e[1]);
+      const ordered = scene.genes
+        .filter((t) => X(top, t.end) >= tx0 && X(top, t.start) <= tx1)
+        .sort((a, b) => Number(b.focus) - Number(a.focus) || b.end - b.start - (a.end - a.start));
+      for (const t of ordered) {
+        const a = Math.max(X(top, t.start), tx0);
+        const b = Math.min(X(top, t.end), tx1);
+        const text = t.forward ? `${t.name} →` : `← ${t.name}`;
+        ctx.font = F(t.focus ? 600 : 500, 11, true);
+        const tw = ctx.measureText(text).width + 8;
+        // with its name before it, else after it, else without
+        let row = -1;
+        let side = 0;
+        for (let r = 0; r < GENE_ROWS && row < 0; r++) {
+          if (a - tw >= tx0 && free(r, a - tw, b + 4)) [row, side] = [r, -1];
+          else if (b + tw <= tx1 && free(r, a - 2, b + tw)) [row, side] = [r, 1];
+        }
+        for (let r = 0; r < GENE_ROWS && row < 0; r++) if (free(r, a - 2, b + 2)) row = r;
+        if (row < 0) continue;
+        taken[row].push(side < 0 ? [a - tw, b + 4] : side > 0 ? [a - 2, b + tw] : [a - 2, b + 2]);
+        const yy = genes.y + 6 + row * 18 + 8;
         const col = t.focus ? C.ink : C.ink3;
-        const a = Math.max(x0, tx0);
-        const b = Math.min(x1, tx1);
         ctx.strokeStyle = col;
         ctx.fillStyle = col;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(a, Math.round(yy) + 0.5);
-        ctx.lineTo(b, Math.round(yy) + 0.5);
+        ctx.lineTo(Math.max(b, a + 1), Math.round(yy) + 0.5);
         ctx.stroke();
         for (const e of t.exons) {
           const ea = X(top, e[0]);
@@ -397,22 +453,9 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
           const eb = X(top, e[1]);
           if (eb >= tx0 && ea <= tx1) ctx.fillRect(ea, yy - 5, Math.max(1, eb - ea), 11);
         }
-        const text = t.forward ? `${t.name} →` : `← ${t.name}`;
-        ctx.font = F(t.focus ? 600 : 500, 11, true);
-        const tw = ctx.measureText(text).width;
         ctx.fillStyle = t.focus ? C.ink : C.ink2;
-        const before = a - tw - 6 >= tx0;
-        const after = b + 6 + tw <= tx1;
-        if (before && (t.side < 0 || !after)) ctx.fillText(text, a - tw - 6, yy + 4);
-        else if (after) ctx.fillText(text, b + 6, yy + 4);
-        else {
-          ctx.globalAlpha = 0.86;
-          ctx.fillStyle = C.panel;
-          ctx.fillRect(a + 3, yy - 8, tw + 6, 15);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = t.focus ? C.ink : C.ink2;
-          ctx.fillText(text, a + 6, yy + 4);
-        }
+        if (side < 0) ctx.fillText(text, a - tw + 2, yy + 4);
+        else if (side > 0) ctx.fillText(text, b + 6, yy + 4);
       }
     });
 
@@ -443,89 +486,72 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.fillStyle = C.ink2;
     ctx.fillText(t.info.label, narrow ? tx0 : 0, ty + 12);
   }
+  // one scale a track: its highest value in view
+  const scale = new Map<string, number>();
+  for (const t of scene.tracks) {
+    const f = open ? t.own : (t.field ?? t.own);
+    let most = 0;
+    if (f)
+      for (const s of segs)
+        for (let i = 0; i < f.at.length; i++) if (f.at[i] >= s.a && f.at[i] <= s.b && f.mx[i] > most) most = f.mx[i];
+    scale.set(t.info.id, most || 1);
+  }
   for (const row of rows) {
-    const { t, gi } = row;
+    const { t, gi, isRef } = row;
     const g = t.info.groups[gi];
-    const val = t.values[gi];
-    const ref = refArray(t, scene.ref[t.info.id]);
-    const isRef = g.id === scene.ref[t.info.id];
-    const base = row.y + row.h;
-    const ymax = t.top * 1.08;
-    const gv = niceValue(t.top * 0.55);
-    const Y = (value: number) => base - (Math.min(value, ymax) / ymax) * (row.h - 4);
-    const n = val.length;
+    const f = open ? t.own : (t.field ?? t.own);
+    const base = row.y + TH;
+    const ymax = scale.get(t.info.id)! * 1.08;
+    const gv = niceValue(ymax * 0.5);
+    const Y = (value: number) => base - (Math.min(value, ymax) / ymax) * (TH - 4);
+    const refId = scene.ref[t.info.id];
     for (const s of segs) {
       ctx.fillStyle = C.well;
-      ctx.fillRect(s.x0, row.y, s.x1 - s.x0, row.h);
-      clip(s.x0, row.y, s.x1 - s.x0, row.h, () => {
-        const cols = Math.max(1, Math.round((s.x1 - s.x0) * dpr));
-        const bp = (s.b - s.a) / cols;
-        const yv = new Float32Array(cols);
-        const yr = new Float32Array(cols);
-        const ci = new Uint8Array(cols);
-        for (let k = 0; k < cols; k++) {
-          const pa = s.a + k * bp;
-          let ia = index(t, pa);
-          let ib = index(t, pa + bp);
-          if (ia > ib) [ia, ib] = [ib, ia];
-          let value = 0;
-          let r = 0;
-          if (ib >= 0 && ia <= n - 1) {
-            if (ib - ia >= 1) {
-              // several values under one pixel: the most open one
-              const i0 = Math.max(0, Math.ceil(ia));
-              const i1 = Math.min(n - 1, Math.floor(ib));
-              let best = i0;
-              for (let i = i0 + 1; i <= i1; i++) if (t.mx[i] > t.mx[best]) best = i;
-              value = val[best];
-              r = ref[best];
-            } else {
-              value = at(t, val, pa + bp / 2);
-              r = at(t, ref, pa + bp / 2);
-            }
-          }
-          yv[k] = Y(value);
-          yr[k] = Y(r);
-          ci[k] = rampIndex(value, r);
-        }
-        // what both have, pale; what differs, coloured by how many times more or less open
+      ctx.fillRect(s.x0, row.y, s.x1 - s.x0, TH);
+      if (!isRef) ctx.fillRect(s.x0, base + 2, s.x1 - s.x0, STRIP);
+      if (!f) continue;
+      const cols = Math.max(1, Math.round((s.x1 - s.x0) * dpr));
+      const c = columns(f, s, cols, f.values[gi], refValues(f, t.info, refId));
+      clip(s.x0, row.y, s.x1 - s.x0, TH, () => {
+        // the landscape, quiet: what the compared group has, pale; this group's own, a thin line
         ctx.fillStyle = C.ink;
-        ctx.globalAlpha = 0.07;
+        ctx.globalAlpha = isRef ? 0.2 : 0.1;
         for (let k = 0; k < cols; k++) {
-          const low = Math.max(yv[k], yr[k]);
-          ctx.fillRect(s.x0 + k * inv, low, inv * 1.5, base - low);
+          if (!c.has[k]) continue;
+          const yr = Y(c.r[k]);
+          ctx.fillRect(s.x0 + k * inv, yr, inv * 1.5, base - yr);
         }
         ctx.globalAlpha = 1;
         if (!isRef) {
-          // the grey line first, so that a narrow difference keeps its colour
-          ctx.strokeStyle = C.ink3;
-          ctx.globalAlpha = 0.75;
-          ctx.lineWidth = 0.75;
-          ctx.beginPath();
-          for (let k = 0; k < cols; k++) {
-            if (k) ctx.lineTo(s.x0 + k * inv, yr[k]);
-            else ctx.moveTo(s.x0, yr[0]);
-          }
-          ctx.stroke();
-          ctx.globalAlpha = 1;
+          // the change, loud: from the compared group's height to this group's
           let last = -1;
           for (let k = 0; k < cols; k++) {
-            const h = Math.abs(yv[k] - yr[k]);
-            if (h < 0.25) continue;
-            if (ci[k] !== last) {
-              ctx.fillStyle = ramp[ci[k]];
-              last = ci[k];
+            if (!c.has[k]) continue;
+            const a = Y(c.cv[k]);
+            const b = Y(c.cr[k]);
+            if (Math.abs(a - b) < 0.3) continue;
+            const idx = rampIndex(c.cv[k], c.cr[k]);
+            if (idx !== last) {
+              ctx.fillStyle = ramp[idx];
+              last = idx;
             }
-            ctx.fillRect(s.x0 + k * inv, Math.min(yv[k], yr[k]), inv * 1.5, h);
+            ctx.fillRect(s.x0 + k * inv, Math.min(a, b), inv * 1.5, Math.abs(a - b));
           }
         }
         ctx.strokeStyle = C.ink;
-        ctx.lineWidth = 1;
+        ctx.globalAlpha = isRef ? 0.75 : 0.5;
+        ctx.lineWidth = 0.75;
         ctx.lineJoin = "round";
         ctx.beginPath();
+        let pen = false;
         for (let k = 0; k < cols; k++) {
-          if (k) ctx.lineTo(s.x0 + k * inv, yv[k]);
-          else ctx.moveTo(s.x0, yv[0]);
+          if (!c.has[k]) {
+            pen = false;
+            continue;
+          }
+          if (pen) ctx.lineTo(s.x0 + k * inv, Y(c.v[k]));
+          else ctx.moveTo(s.x0 + k * inv, Y(c.v[k]));
+          pen = true;
         }
         ctx.stroke();
         // one quiet height mark, and the gene's start
@@ -547,13 +573,31 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       });
+      if (!isRef) {
+        // the strip: where this group changes, at any zoom (a place stays three pixels wide)
+        const reachCols = Math.max(1, Math.round(dpr));
+        const strip = new Uint8Array(cols).fill(32);
+        for (let k = 0; k < cols; k++) {
+          if (!c.has[k] || Math.max(c.cv[k], c.cr[k]) < 0.06 * ymax) continue;
+          const idx = rampIndex(c.cv[k], c.cr[k]);
+          if (Math.abs(idx - 32) < 9) continue;
+          for (let j = Math.max(0, k - reachCols); j <= Math.min(cols - 1, k + reachCols); j++)
+            if (Math.abs(idx - 32) > Math.abs(strip[j] - 32)) strip[j] = idx;
+        }
+        for (let k = 0; k < cols; k++) {
+          if (strip[k] === 32) continue;
+          ctx.fillStyle = ramp[strip[k]];
+          ctx.fillRect(s.x0 + k * inv, base + 2, inv * 1.5, STRIP);
+        }
+      }
     }
     ctx.font = FM(10);
     ctx.fillStyle = C.ink3;
     const gl = String(gv);
     ctx.fillText(gl, tx1 - ctx.measureText(gl).width - 3, Y(gv) - 3);
     const count = g.cells == null ? "" : `${g.cells.toLocaleString("en-GB")} cells`;
-    if (narrow) halo(count ? `${g.label} · ${count}` : g.label, tx0 + 6, row.y + 14, F(500, 11), C.ink);
+    const against = refId === "mean" ? "the mean" : (t.info.groups.find((x) => x.id === refId)?.label ?? "");
+    if (narrow) halo(isRef ? g.label : `${g.label} vs ${against}`, tx0 + 6, row.y + 14, F(500, 11), C.ink);
     else {
       let ly = row.y + 16;
       ctx.fillStyle = C.ink;
@@ -563,11 +607,12 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         ly += 15;
       }
       ctx.fillStyle = C.ink3;
-      const sub = [count, isRef ? "the grey line" : ""].filter(Boolean).join(" · ");
-      for (const line of wrap(ctx, sub, G - 14, F(400, 11))) {
-        ctx.font = F(400, 11);
-        ctx.fillText(line, 0, ly);
-        ly += 13;
+      for (const line of [count, isRef ? "" : `vs ${against}`].filter(Boolean)) {
+        for (const part of wrap(ctx, line, G - 14, F(400, 11))) {
+          ctx.font = F(400, 11);
+          ctx.fillText(part, 0, ly);
+          ly += 13;
+        }
       }
     }
   }
@@ -598,13 +643,18 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       ctx.fillText(m.name.length > 15 ? `${m.name.slice(0, 14)}…` : m.name, 0, my + h - 2);
     }
   }
+  if (scene.motifsNote && !scene.motifs.length) {
+    ctx.font = F(400, 11);
+    ctx.fillStyle = C.ink3;
+    ctx.fillText(scene.motifsNote, tx0 + 4, motifNote.y);
+  }
 
   // under the stretches: where each one lies
   if (open) {
     ctx.font = FM(10);
     ctx.fillStyle = C.ink3;
     for (const s of segs) {
-      const text = kb((s.a + s.b) / 2, 100);
+      const text = dist((s.a + s.b) / 2, 100);
       const tw = ctx.measureText(text).width;
       if (s.x1 - s.x0 > tw + 8) ctx.fillText(text, (s.x0 + s.x1) / 2 - tw / 2, segax.y + 12);
     }
@@ -617,7 +667,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.globalAlpha = 0.55;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(hx, open ? tracksTop : ruler.h);
+    ctx.moveTo(hx, open ? rib.y + rib.h : ruler.h);
     ctx.lineTo(hx, open ? segax.y : height - 4);
     ctx.stroke();
     ctx.globalAlpha = 1;

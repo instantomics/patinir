@@ -9,8 +9,13 @@ The first thing it opens is the positional output of a [ChromatinHD](https://git
 
 ## What it shows
 
-- **Accessibility per group**, a row a group, drawn against a group of your choice: the grey
-  line is that group, red is more open than it, blue less, full colour at 4-fold.
+- **The change**, a row a group: where it is more open (red) or less open (blue) than the group
+  you compare it with, full colour at 2-fold, on a quiet landscape; a strip under each row
+  shows where it changes at any zoom.
+- **Along the whole chromosome**: from one gene's surroundings out to the chromosome and back,
+  read at the zoom that fits (a few milliseconds a look).
+- **The largest changes in the genome**, as a list to jump from: you need not know the gene
+  beforehand.
 - **Genes** (each one's canonical transcript, exons and coding parts), **motif sites** (scanned
   when a stretch is looked at, from any motif file in MEME's format) and, close up, the **bases**.
 - **The whole window** around a gene, to zoom and move in, or **only its open stretches** side
@@ -27,7 +32,7 @@ curl -O https://ftp.ensembl.org/pub/release-110/gtf/mus_musculus/Mus_musculus.GR
 cp <JASPAR or HOCOMOCO in MEME's format> motifs.meme
 patinir genes Mus_musculus.GRCm39.110.gtf.gz genes.npz
 
-# a model's output as one file (5,600 genes x 3 groups: 60 MB, 20 seconds)
+# a model's output as one file (5,600 genes x 3 groups: 150 MB, half a minute)
 patinir convert chromatinhd <model>/scoring/regionpositional lsec.zarr.zip \
     --genome GRCm39 --genes genomes/GRCm39/genes.npz --labels '{"KO_PBS": "Lhx2 KO + PBS"}'
 
@@ -55,11 +60,18 @@ A place in the viewer is its address: `#gene=Dll4&view=-12000,8000&mode=open&mot
 
 ## The store
 
-`<name>.zarr.zip`: a zarr store kept as its zip, written once. `values` is windows x groups x
-positions (float32: what ChromatinHD draws, insertions per 100 cells per 100 bp, not its
-logarithm); the store's attributes say which window is which gene and where (`regions`), the
-groups, the step between positions and the window around the gene's start. One window is read
-without the rest (`patinir.AccessibilityStore`).
+`<name>.zarr.zip`: a zarr store kept as its zip, written once, read by parts
+(`patinir.AccessibilityStore`).
+
+- `values`: windows x groups x positions (float32: what ChromatinHD draws, insertions per 100
+  cells per 100 bp, not its logarithm); the attributes say which window is which gene and
+  where, the groups, the step and the window around a gene's start.
+- `along/<chromosome>/<bin size>/`: the same landscape by place in the genome, in bins of
+  200 bp and then four times wider each level, so any stretch of any length is one read
+  (`along`), and the largest changes between two groups are one query (`changes`). Where two
+  genes' windows overlap, a place belongs to the nearer gene. Nothing is averaged: a bin keeps
+  the model's own values at two of its positions, the most open one and the one where the
+  groups differ most; close up, the viewer shows every value the model gave.
 
 ## In another application
 

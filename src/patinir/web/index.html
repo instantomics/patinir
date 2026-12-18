@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>patinir</title>
-    <script type="module" crossorigin src="./assets/patinir-Ck3sNcp4.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/patinir-Ba9ztrLY.css">
+    <script type="module" crossorigin src="./assets/patinir-ClOjtb2F.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/patinir-DF6CIAc7.css">
   </head>
   <body>
     <main class="wrap">
@@ -40,7 +40,7 @@
         </div>
         <div class="legend" aria-hidden="true">
           <span id="legend-less">less open</span>
-          <span class="mono">¼×</span><span class="ramp"></span><span class="mono">4×</span>
+          <span class="mono">½×</span><span class="ramp"></span><span class="mono">2×</span>
           <span>more open</span>
         </div>
       </section>
@@ -60,6 +60,17 @@
         </div>
       </section>
       <p class="hint" id="hint"></p>
+
+      <section class="changes" id="changes" hidden>
+        <div class="changes-head">
+          <span class="lab">Largest changes in the genome</span>
+          <select id="chg-group" aria-label="The group that changed"></select>
+          <span class="vs">compared with</span>
+          <select id="chg-ref" aria-label="Compared with"></select>
+        </div>
+        <div class="changes-list" id="chg-list"></div>
+        <button type="button" class="btn" id="chg-more" hidden>Show more</button>
+      </section>
     </main>
   </body>
 </html>

@@ -82,6 +82,13 @@ def test_a_model_is_opened_in_the_viewer(tmp_path):
                         step=50, window=(-1000, 1000), unit="insertions per 100 cells per 100 bp")
     opened = AccessibilityStore(path)
     assert len(opened) == 2 and opened.index("abd2") == 1 and np.array_equal(opened.values(1), values[1])
+    # by place in the genome: the model's own values, the second gene's the other way round
+    at, got = opened.exact("chr1", 5000, 7001)
+    assert at.tolist() == list(range(5000, 7001, 50)) and np.array_equal(got, values[1][:, ::-1].T)
+    far = opened.along("chr1", 0, 7001, bins=10)  # too long to show them all: bins, each a real position
+    assert far["level"] == 800 and set(far["open_at"].tolist()) <= set(range(0, 7001, 50))
+    top = opened.changes("b", "a", fold=1.05, limit=3)[0]
+    assert top["gene"] in ("Abc1", "Abd2") and top["start"] <= top["at"] < top["end"]
 
     project = Project("Trial", Genome("tiny", genes=genes), [Track("model", "Trial", store=opened, reference="a")])
     client = TestClient(create_app(project))
@@ -92,6 +99,9 @@ def test_a_model_is_opened_in_the_viewer(tmp_path):
     assert (locus["tss"], locus["strand"], locus["tracks"][0]["track"]) == (6000, -1, "model")
     window = client.get("/api/tracks/model/window", params={"gene": "G2"}).json()
     assert window["shape"] == [2, 41] and len(window["values"]) == 440  # 2 x 41 float32 as base64
+    stretch = client.get("/api/tracks/model/along", params={"chrom": "chr1", "start": 0, "end": 2001}).json()
+    assert stretch["level"] == 0 and stretch["groups"] == 2
+    assert client.get("/api/tracks/model/changes", params={"group": "b", "reference": "a"}).status_code == 200
     assert client.get("/api/locus", params={"gene": "nothing"}).status_code == 404
     page = client.get("/")
     assert "frame-ancestors 'self'" in page.headers["content-security-policy"]

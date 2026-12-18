@@ -24,6 +24,7 @@ from .project import Project
 #: the longest stretch one request may ask motif sites and sequence for
 MOTIF_SPAN = 1_000_000
 SEQUENCE_SPAN = 20_000
+GENE_SPAN = 12_000_000
 MEDIA = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".map": "application/json"}
 
@@ -66,7 +67,8 @@ def describe(project: Project) -> dict:
         if t.store is not None:
             s = t.store
             about.update(groups=s.groups, step=s.step, window=list(s.window), unit=s.unit, windows=len(s),
-                         reference=t.reference or s.groups[0]["id"], source=s.about.get("source", {}))
+                         reference=t.reference or s.groups[0]["id"], source=s.about.get("source", {}),
+                         chromosomes=s.chromosomes)
         tracks.append(about)
     start = dict(project.start)
     if "gene" not in start:  # a first gene to open on: the first one a track has
@@ -131,6 +133,37 @@ def window(project: Project, track: str, gene: str) -> dict:
     values = np.ascontiguousarray(t.store.values(i), dtype="<f4")
     return {"region": t.store.region(i), "shape": list(values.shape),
             "values": base64.b64encode(values.tobytes()).decode()}
+
+
+def _b64(array: np.ndarray, dtype: str) -> str:
+    return base64.b64encode(np.ascontiguousarray(array, dtype=dtype).tobytes()).decode()
+
+
+def along(project: Project, track: str, chrom: str, start: int, end: int, bins: int) -> dict:
+    """A track's landscape in a stretch of a chromosome, for a drawing ``bins`` columns wide
+    (``AccessibilityStore.along``): positions as int32, values as float32 (positions x
+    groups), both little-endian base64."""
+    t = project.track(track)
+    if t is None or t.store is None:
+        raise HTTPException(404, f"No track {track!r}")
+    got = t.store.along(chrom, max(0, start), end, max(100, min(bins, 8000)))
+    out = {"level": got["level"], "chrom": chrom, "start": start, "end": end, "groups": len(t.store.groups)}
+    for name in ("open", "change"):
+        out[f"{name}_at"] = None if got[f"{name}_at"] is None else _b64(got[f"{name}_at"], "<i4")
+        out[name] = None if got[name] is None else _b64(got[name], "<f4")
+    return out
+
+
+def changes(project: Project, track: str, group: str, reference: str, fold: float, limit: int) -> list[dict]:
+    """The stretches where a group differs most from another, genome-wide, largest first."""
+    t = project.track(track)
+    if t is None or t.store is None:
+        raise HTTPException(404, f"No track {track!r}")
+    ids = [g["id"] for g in t.store.groups]
+    if group not in ids or (reference != "mean" and reference not in ids):
+        raise HTTPException(400, f"{t.label} has the groups {', '.join(ids)}")
+    key = ("changes", str(t.store.path), group, reference, round(fold, 3), limit)
+    return _SITES.get(key, lambda: t.store.changes(group, reference, fold=fold, limit=limit))
 
 
 def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p: float = 1e-4) -> dict:
@@ -201,9 +234,19 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
     def get_window(track: str, gene: str, project: Project = ProjectDep) -> dict:
         return window(project, track, gene)
 
+    @router.get("/api/tracks/{track}/along")
+    def get_along(track: str, chrom: str, start: int, end: int, bins: int = 2000,
+                  project: Project = ProjectDep) -> dict:
+        return along(project, track, chrom, start, end, bins)
+
+    @router.get("/api/tracks/{track}/changes")
+    def get_changes(track: str, group: str, reference: str = "mean", fold: float = 1.5, limit: int = 100,
+                    project: Project = ProjectDep) -> list[dict]:
+        return changes(project, track, group, reference, max(1.05, fold), max(1, min(limit, 1000)))
+
     @router.get("/api/genes")
     def get_genes(chrom: str, start: int, end: int, every: bool = False, project: Project = ProjectDep) -> list[dict]:
-        if project.genome.genes is None:
+        if project.genome.genes is None or end - start > GENE_SPAN:
             return []
         return project.genome.genes.overlapping(chrom, start, end, canonical=not every)
 

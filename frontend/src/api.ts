@@ -15,6 +15,25 @@ export interface TrackInfo {
   unit: string;
   windows: number;
   reference: string;
+  /** how far its windows reach on each chromosome */
+  chromosomes: Record<string, number>;
+}
+export interface AlongOut {
+  level: number;
+  groups: number;
+  open_at: string;
+  open: string;
+  change_at: string | null;
+  change: string | null;
+}
+export interface Change {
+  chrom: string;
+  start: number;
+  end: number;
+  at: number;
+  delta: number;
+  fold: number;
+  gene: string;
 }
 export interface MotifInfo {
   id: string;
@@ -87,13 +106,12 @@ export async function get<T>(path: string, params: Record<string, string | numbe
   return answer.json();
 }
 
-/** Little-endian float32 values sent as base64, as rows of `columns`. */
-export function rows(b64: string, shape: number[]): Float32Array[] {
+function bytes(b64: string): ArrayBuffer {
   const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const all = new Float32Array(bytes.buffer);
-  const out: Float32Array[] = [];
-  for (let r = 0; r < shape[0]; r++) out.push(all.subarray(r * shape[1], (r + 1) * shape[1]));
-  return out;
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
 }
+/** Little-endian numbers sent as base64. */
+export const floats = (b64: string) => new Float32Array(bytes(b64));
+export const ints = (b64: string) => new Int32Array(bytes(b64));
