@@ -16,10 +16,12 @@ The first thing it opens is the positional output of a [ChromatinHD](https://git
   read at the zoom that fits (a few milliseconds a look).
 - **The largest changes in the genome**, as a list to jump from: you need not know the gene
   beforehand.
-- **Genes** (each one's canonical transcript, exons and coding parts), **motif sites** (scanned
-  when a stretch is looked at, from any motif file in MEME's format) and, close up, the **bases**.
+- **Genes** (each one's canonical transcript, exons and coding parts) and **motif sites** (scanned
+  when a stretch is looked at, from any motif file in MEME's format).
+- **The DNA of a piece**: click a place and it opens out below the tracks, as the stretches open
+  out of the genes: its bases and every motif with a site on them.
 - **Along the chromosome** around a gene, or **only its open stretches** side by side, as
-  ChromatinHD's own figures do; both zoom and move, down to the single bases.
+  ChromatinHD's own figures do; both zoom and move.
 - Several models at once: each is a track with its own groups and its own scale.
 
 ## From a ChromatinHD model to the viewer

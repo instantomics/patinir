@@ -22,7 +22,7 @@ const cv = $<HTMLCanvasElement>("cv");
 const stage = $("stage");
 const tip = $("tip");
 const note = $("note");
-const MINSPAN = 60;
+const MINSPAN = 500;
 const GENES_BELOW = 3_000_000;
 const MOTIFS_BELOW = 400_000;
 const SHOWN_BIOTYPES = new Set(["protein_coding", "lncRNA"]);
@@ -36,11 +36,10 @@ let locus: Locus | null = null;
 let layout: Layout | null = null;
 let chosen: string[] = []; // the motifs shown, by id
 let opening = 0;
-let sequence: { g0: number; g1: number; text: string } | null = null;
 const asked = new WeakMap<Field, number>(); // the width of the view a field was read for
 const scene: Scene = {
   extent: [-100000, 100000], window: [-100000, 100000], tracks: [], genes: [], genesNote: "", motifs: [],
-  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], bases: null,
+  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], piece: null, pieceBases: 100,
 };
 
 // ---- the address: what is shown, after the # ------------------------------------------
@@ -218,42 +217,140 @@ function around(): void {
     }
   }, 90);
 }
-let basesTimer = 0;
+// ---- the DNA of a piece, in a panel of its own under the tracks ---------------------------
 const PAIR: Record<string, string> = { A: "T", C: "G", G: "C", T: "A", N: "N" };
-function place(): void {
-  if (!sequence || !locus) return;
-  scene.bases = locus.strand === 1
-    ? { rel0: sequence.g0 - locus.tss, text: sequence.text }
-    : { rel0: locus.tss - sequence.g1, text: sequence.text.split("").reverse().map((c) => PAIR[c] ?? "N").join("") };
+let piece: { key: string; r0: number; text: string; sites: { id: string; name: string; width: number; at: number[] }[] } | null = null;
+let everyMotif = false; // in the DNA: every motif with a site there, or only those shown in the tracks
+let pieceTimer = 0;
+function pieceBases(): number {
+  const W = stage.clientWidth;
+  return Math.max(30, Math.floor((W - (W < 560 ? 0 : 124)) / 9));
 }
-function bases(): void {
-  const [v0, v1] = view();
-  let a = scene.v0;
-  let b = scene.v1;
-  if (scene.mode === "open") {
-    // what is in view of the stretches; too far apart for one read of the sequence: none
-    a = Math.min(...(layout?.segs ?? []).map((s) => s.a), Infinity);
-    b = Math.max(...(layout?.segs ?? []).map((s) => s.b), -Infinity);
-  }
-  if (!locus || !project.genome.sequence || v1 - v0 > 1500 || !(b - a <= 15000)) {
-    scene.bases = null;
+/** Show the bases of the chosen piece, as the gene's strand reads, and every motif with a site on them. */
+function dna(): void {
+  const box = $("dna");
+  if (scene.piece == null || !locus || !project.genome.sequence) {
+    box.hidden = true;
     return;
   }
-  const [g0, g1] = stretch(a, b);
-  if (sequence && sequence.g0 <= g0 && sequence.g1 >= g1) {
-    if (!scene.bases) place();
+  box.hidden = false;
+  const n = scene.pieceBases;
+  const r0 = Math.round(scene.piece - n / 2);
+  const key = `${locus.gene.id}:${r0}:${n}`;
+  if (!piece || piece.key !== key) {
+    window.clearTimeout(pieceTimer);
+    const here = locus;
+    pieceTimer = window.setTimeout(() => {
+      const g0 = Math.max(0, here.strand === 1 ? here.tss + r0 : here.tss - r0 - n);
+      Promise.all([
+        get<{ start: number; sequence: string }>("sequence", { chrom: here.chrom, start: g0, end: g0 + n }),
+        get<Record<string, SitesOut>>("motifs", { chrom: here.chrom, start: g0, end: g0 + n, ids: "*" }),
+      ]).then(([s, found]) => {
+        if (locus !== here) return;
+        const text = here.strand === 1 ? s.sequence : s.sequence.split("").reverse().map((c) => PAIR[c] ?? "N").join("");
+        const sites = Object.entries(found).map(([id, m]) => ({ id, name: m.name, width: m.width, at: m.starts.map((g) => toAxis(g, g + m.width)[0]) }))
+          .sort((a, b) => Math.min(...a.at) - Math.min(...b.at));
+        piece = { key, r0, text, sites };
+        paint();
+      }, () => undefined);
+    }, 60);
+  }
+  paint();
+}
+function paint(): void {
+  const c = $<HTMLCanvasElement>("dna-cv");
+  const x = c.getContext("2d");
+  if (!x || !locus || scene.piece == null) return;
+  const W = stage.clientWidth;
+  const narrow = W < 560;
+  const G = narrow ? 0 : 124;
+  const n = scene.pieceBases;
+  const r0 = Math.round(scene.piece - n / 2);
+  const cw = (W - G) / n;
+  const ready = piece && piece.r0 === r0 && piece.text.length === n ? piece : null;
+  const [g0, g1] = stretch(r0, r0 + n - 1);
+  $("dna-title").textContent = `DNA at ${dist(r0 + n / 2, 10)} from the start · ${locus.chrom}:${num(g0)}–${num(g1 - 1)} · ${n} bases, as the strand of ${locus.gene.name} reads`;
+  const all = ready ? ready.sites : [];
+  const rows = everyMotif ? all : all.filter((m) => chosen.includes(m.id));
+  const others = all.length - rows.length;
+  const more = $("dna-all");
+  more.hidden = !ready || (!everyMotif && !others);
+  more.textContent = everyMotif ? "Only the motifs shown above" : `${others} other motif${others === 1 ? "" : "s"} with a site here`;
+  const RH = 18;
+  const top = 22;
+  const H = top + 26 + Math.max(1, rows.length) * RH + 4;
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(W * dpr);
+  c.height = Math.round(H * dpr);
+  c.style.height = `${H}px`;
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string) => css.getPropertyValue(name).trim();
+  const BASE: Record<string, string> = { A: v("--a"), C: v("--c"), G: v("--g"), T: v("--t") };
+  const mono = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace';
+  const sans = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  // the funnel of the tracks runs on into the bases
+  x.fillStyle = v("--ink");
+  x.globalAlpha = 0.1;
+  x.fillRect(G, 0, W - G, top + 20);
+  x.globalAlpha = 1;
+  x.font = `400 10px ${mono}`;
+  x.fillStyle = v("--ink-2");
+  for (let r = Math.ceil(r0 / 10) * 10; r < r0 + n; r += 10) {
+    const tx = G + (r - r0 + 0.5) * cw;
+    x.fillRect(Math.round(tx), top - 6, 1, 4);
+    if (r % 20 === 0) {
+      const t = dist(r, 10);
+      const tw = x.measureText(t).width;
+      x.fillText(t, Math.min(W - tw, Math.max(G, tx - tw / 2)), top - 10);
+    }
+  }
+  if (!narrow) {
+    x.font = `400 11px ${sans}`;
+    x.fillText("Sequence", 0, top + 13);
+  }
+  if (!ready) {
+    x.font = `400 11px ${sans}`;
+    x.fillText("Reading…", G + 2, top + 13);
     return;
   }
-  window.clearTimeout(basesTimer);
-  const here = locus;
-  basesTimer = window.setTimeout(() => {
-    get<{ start: number; sequence: string }>("sequence", { chrom: here.chrom, start: Math.max(0, g0 - 1500), end: g1 + 1500 }).then((s) => {
-      if (locus !== here) return;
-      sequence = { g0: s.start, g1: s.start + s.sequence.length, text: s.sequence };
-      place();
-      request();
-    }, () => undefined);
-  }, 120);
+  x.textAlign = "center";
+  x.font = `600 ${Math.min(13, cw * 1.3)}px ${mono}`;
+  for (let i = 0; i < n; i++) {
+    const letter = ready.text[i];
+    const bx = G + i * cw;
+    x.fillStyle = v("--panel");
+    x.fillRect(bx, top, cw - 1, 18);
+    x.fillStyle = BASE[letter] ?? v("--ink-3");
+    x.globalAlpha = 0.16;
+    x.fillRect(bx, top, cw - 1, 18);
+    x.globalAlpha = 1;
+    x.fillText(letter, bx + cw / 2 - 0.5, top + 13.5);
+  }
+  x.textAlign = "left";
+  let y = top + 26;
+  if (!rows.length) {
+    x.font = `400 11px ${sans}`;
+    x.fillStyle = v("--ink-3");
+    x.fillText(all.length ? "None of the motifs shown above has a site here" : `None of the ${project.motifs.length} motifs has a site here`, G + 2, y + 12);
+  }
+  for (const row of rows) {
+    x.fillStyle = v("--well");
+    x.fillRect(G, y, W - G, RH - 4);
+    x.fillStyle = v("--ink");
+    x.globalAlpha = 0.7;
+    for (const q of row.at) {
+      const a = G + Math.max(0, q - r0) * cw;
+      const b = G + Math.min(n, q + row.width - r0) * cw;
+      if (b > a) x.fillRect(a, y + 1, b - a - 1, RH - 6);
+    }
+    x.globalAlpha = 1;
+    x.font = `400 11px ${mono}`;
+    x.fillStyle = v("--ink-2");
+    x.fillText(row.name.length > 15 ? `${row.name.slice(0, 14)}…` : row.name, narrow ? 4 : 0, y + RH - 7);
+    y += RH;
+  }
 }
 
 // ---- opening a gene's surroundings ------------------------------------------------------
@@ -275,11 +372,11 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
       .map((info) => ({ info, field: null, own: null }));
     scene.genes = [];
     scene.motifs = [];
-    scene.bases = null;
+    scene.piece = null;
+    piece = null;
     scene.windows = [found.window];
     scene.u0 = 0;
     scene.u1 = total();
-    sequence = null;
     held = { genes: [0, 0], motifs: [0, 0], ids: "" };
     const at = spot ? ([onAxis(spot[0]), onAxis(spot[1])].sort((a, b) => a - b) as [number, number]) : view;
     [scene.v0, scene.v1] = at ?? found.window;
@@ -317,12 +414,15 @@ function request(): void {
     if (!locus) return;
     fields();
     around();
+    scene.pieceBases = pieceBases();
     layout = draw(cv, stage, scene);
-    if (layout) $("motif-btn").style.top = `${layout.cfgY}px`;
-    // the bases go by what was just drawn (which stretches are in view): once more when they changed
-    const had = scene.bases;
-    bases();
-    if (scene.bases !== had) request();
+    if (layout) {
+      const button = $("motif-btn");
+      button.style.top = `${layout.cfgY}px`;
+      button.style.left = `${layout.cfgX}px`;
+      button.classList.toggle("icon", layout.cfgIcon);
+    }
+    dna();
   });
 }
 function refLabel(trackId: string): string {
@@ -350,13 +450,13 @@ function words(): void {
   const step = width >= 2e6 ? 100000 : width >= 20000 ? 1000 : width >= 2000 ? 100 : 10;
   if (scene.mode === "whole") {
     $("readout").textContent = `${dist(scene.v0, step)} to ${dist(scene.v1, step)} · ${length(width)}`;
-    $("hint").textContent = "Scroll over the tracks to zoom, drag to move along the chromosome, double-click to zoom in. With the keyboard: arrows, + and −, 0 for the gene's surroundings.";
+    $("hint").textContent = "Scroll over the tracks to zoom, drag to move along the chromosome, double-click to zoom in. Click a place and its DNA opens out below, with the motif sites on it.";
   } else {
     const all = total();
     $("readout").textContent = width < all - 1
       ? `${scene.windows.length} open stretches · ${length(width)} of their ${length(all)}`
       : `${scene.windows.length} open stretches · ${(all / 1000).toFixed(1)} of ${Math.round((scene.window[1] - scene.window[0]) / 1000)} kb`;
-    $("hint").textContent = "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Zoom and move here as on the chromosome, down to the bases.";
+    $("hint").textContent = "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Zoom and move here as on the chromosome; click a place and its DNA opens out below.";
   }
   const open_ = scene.mode === "open";
   $<HTMLButtonElement>("zin").disabled = width <= MINSPAN;
@@ -701,8 +801,16 @@ cv.addEventListener("pointermove", (e) => {
   if (e.pointerType !== "touch" || !drag) showTip(q.x, q.y);
 });
 function up(e: PointerEvent): void {
+  const q = points[e.pointerId];
   delete points[e.pointerId];
   cv.classList.remove("grab");
+  if (q && !moved && e.type === "pointerup") {
+    const hit = locate(q.x);
+    if (hit && project.genome.sequence) {
+      scene.piece = Math.round(hit.pos);
+      request();
+    }
+  }
   drag = null;
   if (Object.keys(points).length < 2) pinch = null;
 }
@@ -743,6 +851,22 @@ $("zin").onclick = () => zoom(0.5);
 $("zout").onclick = () => zoom(2);
 const home = () => (scene.mode === "open" ? setView(0, total()) : setView(scene.window[0], scene.window[1]));
 $("zall").onclick = home;
+$("dna-left").onclick = () => {
+  if (scene.piece != null) scene.piece -= Math.round(scene.pieceBases / 2);
+  request();
+};
+$("dna-right").onclick = () => {
+  if (scene.piece != null) scene.piece += Math.round(scene.pieceBases / 2);
+  request();
+};
+$("dna-all").onclick = () => {
+  everyMotif = !everyMotif;
+  paint();
+};
+$("dna-close").onclick = () => {
+  scene.piece = null;
+  request();
+};
 // the motifs' panel: what is shown, and a box to add one
 const shut = () => {
   $("motif-panel").hidden = true;

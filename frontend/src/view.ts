@@ -68,7 +68,9 @@ export interface Scene {
   u1: number;
   hover: number | null;
   windows: [number, number][];
-  bases: { rel0: number; text: string } | null;
+  /** the middle of the piece whose DNA is shown under the tracks, and how many bases that is */
+  piece: number | null;
+  pieceBases: number;
 }
 export interface Seg {
   a: number;
@@ -86,6 +88,8 @@ export interface Layout {
   ramp: string[];
   /** where the motifs' button goes, above their rows */
   cfgY: number;
+  cfgX: number;
+  cfgIcon: boolean;
 }
 
 export const X = (s: Seg, p: number) => s.x0 + ((p - s.a) / (s.b - s.a)) * (s.x1 - s.x0);
@@ -294,8 +298,6 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ? { a: scene.window[0], b: scene.window[1], x0: tx0, x1: tx1, u: 0 }
     : { a: scene.v0, b: scene.v1, x0: tx0, x1: tx1, u: scene.v0 };
   const segs = segments(scene, tx0, tx1);
-  const perBase = segs.length ? (segs[0].x1 - segs[0].x0) / (segs[0].b - segs[0].a) : 0;
-  const showBases = !!scene.bases && perBase >= 2;
   const TH = narrow ? 62 : 72;
   const MH = 17;
   const several = scene.tracks.length > 1;
@@ -308,8 +310,6 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   y += genes.h;
   const rib = { y, h: open ? 34 : 0 };
   y += open ? 34 : 8;
-  const seq = { y, h: showBases ? 15 : 0 };
-  if (showBases) y += 21;
   const rows: { t: TrackState; gi: number; y: number; isRef: boolean }[] = [];
   const titles: { t: TrackState; y: number }[] = [];
   for (const t of scene.tracks) {
@@ -324,13 +324,18 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     });
     y += 2;
   }
-  const cfgY = y;
-  y += 28;
+  // the motifs' button: beside their first row; a line of its own only without one
+  const cfgRow = !scene.motifs.length || narrow;
+  const cfgY = cfgRow ? y : y - 5;
+  if (cfgRow) y += 24;
   const motifRows = scene.motifs.map((m, i) => ({ m, y: y + i * MH, h: MH - 4 }));
   y += scene.motifs.length * MH;
   const segax = { y: y + 2 };
   if (open) y += 20;
-  const height = y + 4;
+  // a chosen piece opens out into its DNA below, as the stretches open out of the genes
+  const fun = scene.piece != null ? { y: y + 2, h: 38 } : null;
+  if (fun) y += 40;
+  const height = fun ? y : y + 4;
 
   const dpr = window.devicePixelRatio || 1;
   const cw = Math.round(W * dpr);
@@ -390,7 +395,6 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.fillStyle = C.ink3;
     ctx.fillText("from the start", 0, ruler.h - 9);
     if (showGenes) ctx.fillText("Genes", 0, genes.y + 17);
-    if (showBases) ctx.fillText("Sequence", 0, seq.y + 11);
   }
 
   // in the stretches view: the stretches as bands over the genes, joined to their tracks below
@@ -471,28 +475,6 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         else if (side > 0) ctx.fillText(text, b + 6, yy + 4);
       }
     });
-
-  // the bases themselves, close up
-  if (showBases && scene.bases) {
-    const bases = scene.bases;
-    for (const s of segs)
-      clip(s.x0, seq.y, s.x1 - s.x0, seq.h, () => {
-        const first = Math.max(0, Math.floor(s.a - bases.rel0));
-        const last = Math.min(bases.text.length - 1, Math.ceil(s.b - bases.rel0));
-        ctx.font = `600 ${Math.min(12, perBase * 1.25)}px ${MONO}`;
-        ctx.textAlign = "center";
-        for (let k = first; k <= last; k++) {
-          const letter = bases.text[k];
-          const x = X(s, bases.rel0 + k);
-          ctx.fillStyle = C.base[letter] ?? C.ink3;
-          ctx.globalAlpha = perBase >= 8 ? 0.28 : 0.85;
-          ctx.fillRect(x, seq.y, Math.max(1, perBase - (perBase >= 4 ? 1 : 0)), seq.h);
-          ctx.globalAlpha = 1;
-          if (perBase >= 8) ctx.fillText(letter, x + perBase / 2, seq.y + 11.5);
-        }
-        ctx.textAlign = "left";
-      });
-  }
 
   // accessibility: a row a group
   for (const { t, y: ty } of titles) {
@@ -642,7 +624,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   if (scene.motifsNote && !scene.motifs.length) {
     ctx.font = F(400, 11);
     ctx.fillStyle = C.ink3;
-    ctx.fillText(scene.motifsNote, Math.max(tx0 + 4, 96), cfgY + 17);
+    ctx.fillText(scene.motifsNote, Math.max(tx0 + 4, 96), cfgY + 15);
   }
 
   // under the stretches: where each one lies
@@ -656,6 +638,39 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     }
   }
 
+  // the piece whose DNA is shown under the tracks
+  if (scene.piece != null && rows.length) {
+    const half = scene.pieceBases / 2;
+    const y0 = rows[0].y;
+    const h = (fun ? fun.y : height - 4) - y0;
+    let fa = Infinity;
+    let fb = -Infinity;
+    ctx.fillStyle = C.ink;
+    ctx.globalAlpha = 0.1;
+    for (const s of segs) {
+      const pa = Math.max(s.a, scene.piece - half);
+      const pb = Math.min(s.b, scene.piece + half);
+      if (pb <= pa) continue;
+      const xa = X(s, pa);
+      const xb = Math.max(X(s, pb), xa + 3);
+      fa = Math.min(fa, xa);
+      fb = Math.max(fb, xb);
+      ctx.fillRect(xa, y0, xb - xa, h);
+    }
+    if (fun && fb > fa) {
+      const f0 = fun.y;
+      const f1 = fun.y + fun.h;
+      const fm = (f0 + f1) / 2;
+      ctx.beginPath();
+      ctx.moveTo(fa, f0);
+      ctx.bezierCurveTo(fa, fm, tx0, fm, tx0, f1);
+      ctx.lineTo(tx1, f1);
+      ctx.bezierCurveTo(tx1, fm, fb, fm, fb, f0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
   // where the pointer is
   if (scene.hover != null) {
     const hx = Math.round(scene.hover) + 0.5;
@@ -668,5 +683,5 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  return { segs, W, tx0, tx1, ramp, cfgY };
+  return { segs, W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };
 }

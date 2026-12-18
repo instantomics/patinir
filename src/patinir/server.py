@@ -166,7 +166,7 @@ def changes(project: Project, track: str, group: str, reference: str, fold: floa
     return _SITES.get(key, lambda: t.store.changes(group, reference, fold=fold, limit=limit))
 
 
-def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p: float = 1e-4) -> dict:
+def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p: float = 1e-4, keep: bool = True) -> dict:
     """Motif sites in a stretch, per motif: starts (genome positions), strands and scores (bits)."""
     from .motifs import scan
 
@@ -190,7 +190,7 @@ def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p:
             return {"name": motif.name, "width": motif.width, "starts": (at + start).tolist(),
                     "strands": strands.tolist(), "scores": np.round(scores, 2).tolist()}
 
-        out[motif.id] = _SITES.get((str(genome.sequence.path), chrom, start, end, motif.id, p), make)
+        out[motif.id] = _SITES.get((str(genome.sequence.path), chrom, start, end, motif.id, p), make) if keep else make()
     return out
 
 
@@ -252,6 +252,11 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
 
     @router.get("/api/motifs")
     def get_motifs(chrom: str, start: int, end: int, ids: str = "", project: Project = ProjectDep) -> dict:
+        if ids == "*":  # every motif with a site in a short piece: what is on this DNA
+            if end - start > 2000:
+                raise HTTPException(400, "Every motif at once: at most 2,000 bp")
+            found = sites(project, chrom, start, end, [m.id for m in project.genome.motifs], keep=False)
+            return {ident: m for ident, m in found.items() if m["starts"]}
         return sites(project, chrom, start, end, [i for i in ids.split(",") if i][:40])
 
     @router.get("/api/sequence")

@@ -133,3 +133,9 @@ canvas.pick { cursor: pointer; }
 }
 .panel .find.small input { width: 100%; }
 .panel .menu { position: static; box-shadow: none; border: 0; padding: 0; margin-top: 4px; min-width: 0; max-height: 220px; }
+.btn.cfg.icon { padding: 3px 5px; }
+.btn.cfg.icon span { display: none; }
+.dna { display: flex; flex-direction: column; gap: 6px; }
+.dna-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+.dna-btns { display: inline-flex; gap: 5px; }
+#dna-cv { cursor: default; }
