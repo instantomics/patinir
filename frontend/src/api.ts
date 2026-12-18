@@ -4,6 +4,8 @@ export interface Group {
   id: string;
   label: string;
   cells?: number;
+  /** a line under its name in place of the cells (a variant's predicted expression) */
+  note?: string;
   /** where it lies, when the groups are steps along an axis */
   position?: number;
 }
@@ -21,6 +23,9 @@ export interface TrackInfo {
   chromosomes: Record<string, number>;
   /** when the groups are steps along an axis: its name and its two ends */
   axis?: { label: string; low: string; high: string } | null;
+  /** what it was made from; a prediction for variants of the sequence says how it is best drawn
+   *  and where each group's sequence differs: (position in the genome, base, new base) */
+  source?: { draw?: string; variants?: { id: string; chrom?: string; edits: [number, string, string][] }[] };
 }
 export interface AlongOut {
   level: number;

@@ -148,7 +148,7 @@ def along(project: Project, track: str, chrom: str, start: int, end: int, bins: 
     t = project.track(track)
     if t is None or t.store is None:
         raise HTTPException(404, f"No track {track!r}")
-    got = t.store.along(chrom, max(0, start), end, max(100, min(bins, 8000)))
+    got = t.store.along(chrom, max(0, start), end, max(100, min(bins, 40000)))
     out = {"level": got["level"], "chrom": chrom, "start": start, "end": end, "groups": len(t.store.groups)}
     for name in ("open", "change"):
         out[f"{name}_at"] = None if got[f"{name}_at"] is None else _b64(got[f"{name}_at"], "<i4")

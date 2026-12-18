@@ -41,7 +41,7 @@ let opening = 0;
 const asked = new WeakMap<Field, number>(); // the width of the view a field was read for
 const scene: Scene = {
   extent: [-100000, 100000], window: [-100000, 100000], tracks: [], genes: [], genesNote: "", motifs: [],
-  motifsNote: "", ref: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], piece: null, pieceBases: 100, importance: null,
+  motifsNote: "", ref: {}, draw: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], piece: null, pieceBases: 100, importance: null,
 };
 
 // ---- the address: what is shown, after the # ------------------------------------------
@@ -58,6 +58,8 @@ function remember(): void {
   if (scene.mode === "open") p.set("mode", "open");
   const refs = project.tracks.filter((t) => scene.ref[t.id] && scene.ref[t.id] !== t.reference).map((t) => `${t.id}:${scene.ref[t.id]}`);
   if (refs.length) p.set("ref", refs.join(";"));
+  const drawn = project.tracks.filter((t) => scene.draw[t.id] && scene.draw[t.id] !== drawOf(t)).map((t) => `${t.id}:${scene.draw[t.id]}`);
+  if (drawn.length) p.set("draw", drawn.join(";"));
   if (chosen.length) p.set("motifs", chosen.join(","));
   try {
     history.replaceState(null, "", `#${p.toString().replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%3B/g, ";")}`);
@@ -458,7 +460,7 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     const ends = reach ? [onAxis(0), onAxis(reach)] : found.window;
     scene.extent = [Math.min(ends[0], ends[1], found.window[0]), Math.max(ends[0], ends[1], found.window[1])];
     scene.tracks = project.tracks.filter((t) => t.groups?.length && (t.chromosomes?.[found.chrom] || found.tracks.some((r) => r.track === t.id)))
-      .map((info) => ({ info, field: null, own: null }));
+      .map((info) => ({ info, field: null, own: null, marks: marksOf(info, found.chrom) }));
     scene.genes = [];
     scene.motifs = [];
     scene.piece = null;
@@ -479,7 +481,7 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     request();
     // the gene's own window, the model's values: what the stretches view and the first look show
     for (const t of scene.tracks)
-      read(t.info, found.window[0], found.window[1], 4000).then((f) => {
+      read(t.info, found.window[0], found.window[1], Math.min(40000, Math.max(4000, Math.ceil((found.window[1] - found.window[0]) / (t.info.step || 50)) + 1))).then((f) => {
         if (locus !== here) return;
         t.own = f;
         scene.windows = openWindows(scene);
@@ -513,6 +515,19 @@ function request(): void {
     }
     dna();
   });
+}
+/** How a track is drawn unless someone chose: as its file says, else bands when its groups are many. */
+function drawOf(t: TrackInfo): "rows" | "band" {
+  if (t.axis || (t.groups?.length ?? 0) < 3) return "rows";
+  if (t.source?.draw === "band" || t.source?.draw === "rows") return t.source.draw;
+  return t.groups.length > 8 ? "band" : "rows";
+}
+/** Where on the axis each group's sequence differs from the genome's. */
+function marksOf(t: TrackInfo, chrom: string): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const v of t.source?.variants ?? [])
+    if (!v.chrom || v.chrom === chrom) out[v.id] = v.edits.map((e) => onAxis(e[0])).sort((a, b) => a - b);
+  return out;
 }
 function refLabel(trackId: string): string {
   const t = project.tracks.find((x) => x.id === trackId);
@@ -633,12 +648,27 @@ function zoom(factor: number, centre?: number): void {
 function references(): void {
   const box = $("refs");
   box.innerHTML = "";
+  // tracks of the same groups (two predictions for the same variants) are set together
+  const same = (a: TrackInfo, b: TrackInfo) => !a.axis && !b.axis && a.groups?.length === b.groups?.length && a.groups.every((g, i) => g.id === b.groups[i].id);
+  const led = new Map<string, TrackInfo[]>();
   for (const t of project.tracks) {
     if (!t.groups?.length || t.axis) continue;
+    const leader = project.tracks.find((x) => led.has(x.id) && same(x, t));
+    if (leader) {
+      led.get(leader.id)!.push(t);
+      continue;
+    }
+    led.set(t.id, [t]);
+  }
+  const all = project.tracks.filter((t) => t.groups?.length && !t.axis).length;
+  for (const t of project.tracks) {
+    if (!led.has(t.id)) continue;
+    const with_ = led.get(t.id)!;
+    const named = led.size > 1 || (all > with_.length);
     const field = document.createElement("div");
     field.className = "field";
     const id = `ref-${t.id}`;
-    field.innerHTML = `<label class="lab" for="${esc(id)}">Compare with${project.tracks.length > 1 ? ` · ${esc(t.label)}` : ""}</label>`;
+    field.innerHTML = `<label class="lab" for="${esc(id)}">Compare with${named ? ` · ${esc(t.label)}` : ""}</label>`;
     const select = document.createElement("select");
     select.id = id;
     // with three groups or more, each can also be read against the one above it
@@ -651,12 +681,34 @@ function references(): void {
     }
     select.value = scene.ref[t.id];
     select.onchange = () => {
-      scene.ref[t.id] = select.value;
+      for (const x of with_) scene.ref[x.id] = select.value;
       words();
       request();
     };
     field.appendChild(select);
     box.appendChild(field);
+    if (t.groups.length > 2) {
+      // a row a group, or the compared group as a row and a thin band for each other
+      const how = document.createElement("div");
+      how.className = "field";
+      how.innerHTML = `<span class="lab">Draw${named ? ` · ${esc(t.label)}` : ""}</span>`;
+      const seg = document.createElement("div");
+      seg.className = "seg";
+      for (const [value, label] of [["rows", "Rows"], ["band", "Bands"]] as const) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.setAttribute("aria-pressed", String(scene.draw[t.id] === value));
+        b.onclick = () => {
+          for (const x of with_) scene.draw[x.id] = value;
+          for (const x of Array.from(seg.children)) x.setAttribute("aria-pressed", String(x === b));
+          request();
+        };
+        seg.appendChild(b);
+      }
+      how.appendChild(seg);
+      box.appendChild(how);
+    }
   }
 }
 function recents(): void {
@@ -847,7 +899,11 @@ function showTip(x: number, y: number): void {
       html += `<tr><td colspan="3" class="r" style="text-align:left">nothing modelled here</td></tr>`;
       continue;
     }
+    // many groups as bands: the compared group and the band under the pointer, not all of them
+    const few = scene.draw[t.info.id] !== "band" || t.info.groups.length <= 8;
+    const under = layout.strips.find((st) => st.track === t.info.id && y >= st.y0 && y < st.y1)?.gi;
     t.info.groups.forEach((g, gi) => {
+      if (!few && gi !== under && !isReference(t.info, scene.ref[t.info.id], gi)) return;
       const value = f.values[gi][i];
       const r = refValues(f, t.info, scene.ref[t.info.id], gi)[i];
       let ratio = "";
@@ -1086,6 +1142,11 @@ async function start(): Promise<void> {
   document.title = `${project.title} · patinir`;
   // steps along an axis are read against their mean
   for (const t of project.tracks) scene.ref[t.id] = t.axis ? "mean" : t.reference;
+  for (const t of project.tracks) scene.draw[t.id] = drawOf(t);
+  for (const pair of (want.get("draw") ?? "").split(";")) {
+    const [track, how] = pair.split(":");
+    if (project.tracks.some((t) => t.id === track) && (how === "rows" || how === "band")) scene.draw[track] = how;
+  }
   for (const pair of (want.get("ref") ?? "").split(";")) {
     const [track, group] = pair.split(":");
     if (track && group && project.tracks.some((t) => t.id === track)) scene.ref[track] = group;

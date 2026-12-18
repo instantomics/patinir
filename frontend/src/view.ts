@@ -30,6 +30,8 @@ export interface TrackState {
   field: Field | null;
   /** the opened gene's own window, the model's values */
   own: Field | null;
+  /** per group, where on the axis its sequence differs from the genome's (a variant's edits) */
+  marks?: Record<string, number[]>;
 }
 export interface Gene {
   name: string;
@@ -60,6 +62,8 @@ export interface Scene {
   motifsNote: string;
   /** per track, the group the others are compared with, or "mean" */
   ref: Record<string, string>;
+  /** per track: a row a group, or the compared group as a row and a thin colour band for each other */
+  draw: Record<string, "rows" | "band">;
   mode: "whole" | "open";
   v0: number;
   v1: number;
@@ -84,6 +88,8 @@ export interface Seg {
 }
 export interface Layout {
   segs: Seg[];
+  /** the thin bands: which group of which track lies between which heights */
+  strips: { track: string; gi: number; y0: number; y1: number }[];
   W: number;
   tx0: number;
   tx1: number;
@@ -301,7 +307,9 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   }
 
   const narrow = W < 560;
-  const G = narrow ? 0 : 124;
+  // bands are named in the margin, one line each: wider when there is room for it
+  const banded = scene.tracks.some((t) => scene.draw[t.info.id] === "band" && !t.info.axis && t.info.groups.length > 2);
+  const G = narrow ? 0 : banded && W >= 700 ? 200 : 124;
   const tx0 = G;
   const tx1 = W - 1;
   const open = scene.mode === "open";
@@ -323,6 +331,8 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   y += open ? 34 : 8;
   // gi -1: the trend of a track whose groups are steps along an axis
   const rows: { t: TrackState; gi: number; y: number; isRef: boolean }[] = [];
+  const strips: { t: TrackState; gi: number; y: number }[] = [];
+  const SH = 12;
   const bands: { t: TrackState; y: number }[] = [];
   const BAND = 40;
   const titles: { t: TrackState; y: number }[] = [];
@@ -336,6 +346,18 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       y += TH + 6;
       bands.push({ t, y });
       y += BAND + 8;
+    } else if (scene.draw[t.info.id] === "band" && t.info.groups.length > 2) {
+      // the compared group as a row, each other group as a thin band of its change under it
+      const refId = scene.ref[t.info.id];
+      const first = Math.max(0, t.info.groups.findIndex((g) => g.id === refId));
+      rows.push({ t, gi: first, y, isRef: true });
+      y += TH + 5;
+      t.info.groups.forEach((_g, gi) => {
+        if (gi === first && refId !== "mean") return;
+        strips.push({ t, gi, y });
+        y += SH + 1;
+      });
+      y += 8;
     } else t.info.groups.forEach((_g, gi) => {
       rows.push({ t, gi, y, isRef: isReference(t.info, scene.ref[t.info.id], gi) });
       y += TH + 8;
@@ -624,7 +646,13 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       }
       continue;
     }
-    const count = g.cells == null ? "" : `${g.cells.toLocaleString("en-GB")} cells`;
+    const count = g.note ?? (g.cells == null ? "" : `${g.cells.toLocaleString("en-GB")} cells`);
+    // where this group's sequence differs: a tick at the top of its row
+    const edits = t.marks?.[g.id];
+    if (edits?.length) {
+      ctx.fillStyle = C.ink;
+      for (const s of segs) for (const p of edits) if (p >= s.a && p <= s.b) ctx.fillRect(X(s, p) - 0.75, row.y, 1.5, 6);
+    }
     const against = refId === "mean" ? "the mean"
       : refId === ABOVE ? (t.info.groups[gi - 1]?.label ?? "")
       : (t.info.groups.find((x) => x.id === refId)?.label ?? "");
@@ -670,6 +698,56 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+    }
+  }
+
+  // thin bands: a group a band, coloured where it differs from the one it is compared with (red
+  // more, blue less, as the rows), stronger where the place is open; its edits as ticks
+  for (const st of strips) {
+    const { t, gi } = st;
+    const g = t.info.groups[gi];
+    const f = open ? t.own : (t.field ?? t.own);
+    const most = scale.get(t.info.id)!;
+    const hpx = Math.max(2, Math.round(SH * dpr));
+    for (const s of segs) {
+      ctx.fillStyle = C.well;
+      ctx.fillRect(s.x0, st.y, s.x1 - s.x0, SH);
+      if (!f) continue;
+      const cols = Math.max(1, Math.round((s.x1 - s.x0) * dpr));
+      const c = columns(f, s, cols, f.values[gi], refValues(f, t.info, scene.ref[t.info.id], gi));
+      const img = ctx.createImageData(cols, hpx);
+      for (let k = 0; k < cols; k++) {
+        let strength = 0;
+        let pole = hi;
+        if (c.has[k]) {
+          const d = Math.max(-1, Math.min(1, Math.log2((c.cv[k] + 0.03) / (c.cr[k] + 0.03))));
+          strength = Math.abs(d) * Math.min(1, Math.max(c.cv[k], c.cr[k]) / (0.12 * most));
+          pole = d < 0 ? lo : hi;
+        }
+        const r = well[0] + (pole[0] - well[0]) * strength;
+        const gr = well[1] + (pole[1] - well[1]) * strength;
+        const b = well[2] + (pole[2] - well[2]) * strength;
+        for (let row = 0; row < hpx; row++) {
+          const o = (row * cols + k) * 4;
+          img.data[o] = r;
+          img.data[o + 1] = gr;
+          img.data[o + 2] = b;
+          img.data[o + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, Math.round(s.x0 * dpr), Math.round(st.y * dpr));
+      const edits = t.marks?.[g.id];
+      if (edits?.length) {
+        ctx.fillStyle = C.ink;
+        for (const p of edits) if (p >= s.a && p <= s.b) ctx.fillRect(X(s, p) - 0.75, st.y, 1.5, 4);
+      }
+    }
+    if (!narrow) {
+      ctx.font = F(400, 10.5);
+      ctx.fillStyle = C.ink2;
+      let text = g.label;
+      while (text.length > 4 && ctx.measureText(text).width > G - 8) text = `${text.slice(0, -2).trimEnd()}…`;
+      ctx.fillText(text, 0, st.y + SH - 2.5);
     }
   }
 
@@ -840,5 +918,5 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  return { segs, W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };
+  return { segs, strips: strips.map((st) => ({ track: st.t.info.id, gi: st.gi, y0: st.y, y1: st.y + SH + 1 })), W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };
 }
