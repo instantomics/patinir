@@ -309,7 +309,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const narrow = W < 560;
   // bands are named in the margin, one line each: wider when there is room for it
   const banded = scene.tracks.some((t) => scene.draw[t.info.id] === "band" && !t.info.axis && t.info.groups.length > 2);
-  const G = narrow ? 0 : banded && W >= 700 ? 200 : 124;
+  const G = narrow ? 0 : banded && W >= 700 && !scene.tracks.some((t) => scene.draw[t.info.id] === "band" && t.info.groups.length > 40) ? 200 : 124;
   const tx0 = G;
   const tx1 = W - 1;
   const open = scene.mode === "open";
@@ -332,7 +332,11 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   // gi -1: the trend of a track whose groups are steps along an axis
   const rows: { t: TrackState; gi: number; y: number; isRef: boolean }[] = [];
   const strips: { t: TrackState; gi: number; y: number }[] = [];
-  const SH = 12;
+  // a band is tall enough to be named in the margin; from forty groups on they are thinner, so
+  // all of them are seen together, and named under the pointer
+  const most_ = Math.max(0, ...scene.tracks.map((t) => (scene.draw[t.info.id] === "band" ? t.info.groups.length : 0)));
+  const SH = most_ > 40 ? 5 : 12;
+  const SG = most_ > 40 ? 0 : 1;
   const bands: { t: TrackState; y: number }[] = [];
   const BAND = 40;
   const titles: { t: TrackState; y: number }[] = [];
@@ -355,7 +359,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       t.info.groups.forEach((_g, gi) => {
         if (gi === first && refId !== "mean") return;
         strips.push({ t, gi, y });
-        y += SH + 1;
+        y += SH + SG;
       });
       y += 8;
     } else t.info.groups.forEach((_g, gi) => {
@@ -742,7 +746,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         for (const p of edits) if (p >= s.a && p <= s.b) ctx.fillRect(X(s, p) - 0.75, st.y, 1.5, 4);
       }
     }
-    if (!narrow) {
+    if (!narrow && SH >= 10) {
       ctx.font = F(400, 10.5);
       ctx.fillStyle = C.ink2;
       let text = g.label;
@@ -918,5 +922,5 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  return { segs, strips: strips.map((st) => ({ track: st.t.info.id, gi: st.gi, y0: st.y, y1: st.y + SH + 1 })), W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };
+  return { segs, strips: strips.map((st) => ({ track: st.t.info.id, gi: st.gi, y0: st.y, y1: st.y + SH + SG })), W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };
 }

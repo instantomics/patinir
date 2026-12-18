@@ -915,6 +915,7 @@ function showTip(x: number, y: number): void {
         }
       }
       html += `<tr><td>${esc(g.label)}</td><td class="n">${value.toFixed(2)}</td><td class="r">${ratio}</td></tr>`;
+      if (!few && gi === under && g.note) html += `<tr><td colspan="3" class="r" style="text-align:left">${esc(g.note)}</td></tr>`;
     });
   }
   html += "</table>";
