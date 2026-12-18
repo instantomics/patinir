@@ -643,23 +643,26 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     // read against the row above: an arrow from that row to this one, as ChromatinHD draws it
     const from = refId === ABOVE && gi > 0 ? rows.find((r) => r.t === t && r.gi === gi - 1) : undefined;
     if (from) {
-      const x = tx0 - (narrow ? -9 : 3);
+      const x = tx0 - (narrow ? -11 : 4);
       const y0 = from.y + TH / 2;
       const y1 = row.y + TH / 2;
+      const cx = x - 11; // the curve leans left; its head follows the way it arrives
+      const cy = (y0 + y1) / 2;
+      const way = Math.atan2(y1 - cy, x - cx);
+      const [dx, dy] = [Math.cos(way), Math.sin(way)];
       ctx.save();
-      ctx.strokeStyle = C.ink;
-      ctx.globalAlpha = 0.75;
-      ctx.lineWidth = 1.2;
-      ctx.lineCap = "round";
+      ctx.strokeStyle = ctx.fillStyle = C.ink3;
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, y0);
-      ctx.quadraticCurveTo(x - 13, (y0 + y1) / 2, x, y1);
+      ctx.quadraticCurveTo(cx, cy, x - dx * 4, y1 - dy * 4);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(x - 6.5, y1 - 3);
-      ctx.lineTo(x, y1);
-      ctx.lineTo(x - 1.5, y1 - 7);
-      ctx.stroke();
+      ctx.moveTo(x, y1);
+      ctx.lineTo(x - dx * 7 + dy * 2.8, y1 - dy * 7 - dx * 2.8);
+      ctx.lineTo(x - dx * 7 - dy * 2.8, y1 - dy * 7 + dx * 2.8);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
     }
   }

@@ -23,6 +23,8 @@ const stage = $("stage");
 const tip = $("tip");
 const note = $("note");
 const MINSPAN = 500;
+/** The open stretches are drawn at one scale, however many there are: this many bases a pixel. */
+const OPEN_SCALE = 10;
 const GENES_BELOW = 3_000_000;
 const MOTIFS_BELOW = 400_000;
 const SHOWN_BIOTYPES = new Set(["protein_coding", "lncRNA"]);
@@ -463,8 +465,7 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     piece = null;
     wanted_ = "";
     scene.windows = [found.window];
-    scene.u0 = 0;
-    scene.u1 = total();
+    [scene.u0, scene.u1] = openStart();
     held = { genes: [0, 0], motifs: [0, 0], ids: "", imp: [0, 0] };
     scene.importance = null;
     const at = spot ? ([onAxis(spot[0]), onAxis(spot[1])].sort((a, b) => a - b) as [number, number]) : view;
@@ -482,8 +483,7 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
         if (locus !== here) return;
         t.own = f;
         scene.windows = openWindows(scene);
-        scene.u0 = 0;
-        scene.u1 = total();
+        [scene.u0, scene.u1] = openStart();
         words();
         request();
       }, () => undefined);
@@ -552,8 +552,8 @@ function words(): void {
   }
   const open_ = scene.mode === "open";
   $<HTMLButtonElement>("zin").disabled = width <= MINSPAN;
-  $<HTMLButtonElement>("zout").disabled = width >= (open_ ? total() : scene.extent[1] - scene.extent[0]) - 1;
-  $<HTMLButtonElement>("zall").disabled = open_ ? width >= total() - 1 : scene.v0 === scene.window[0] && scene.v1 === scene.window[1];
+  $<HTMLButtonElement>("zout").disabled = width >= (open_ ? reach() : scene.extent[1] - scene.extent[0]) - 1;
+  $<HTMLButtonElement>("zall").disabled = open_ ? width >= reach() - 1 : scene.v0 === scene.window[0] && scene.v1 === scene.window[1];
   $("zall").textContent = open_ ? "All stretches" : "The gene";
   for (const el of Array.from($("mode").children) as HTMLElement[]) el.setAttribute("aria-pressed", String(el.dataset.mode === scene.mode));
   cv.classList.toggle("pick", scene.mode === "open");
@@ -564,6 +564,34 @@ function total(): number {
   let t = 0;
   for (const r of scene.windows) t += r[1] - r[0];
   return t || 1;
+}
+/** How much of the stretches fits the tracks at the fixed scale. */
+function span(): number {
+  const px = layout ? layout.tx1 - layout.tx0 : Math.max(240, cv.clientWidth - 124);
+  return Math.max(MINSPAN, px * OPEN_SCALE);
+}
+/** The most the stretches view shows: all of them, or what fits at the fixed scale when they are fewer. */
+function reach(): number {
+  return Math.max(total(), span());
+}
+/** The stretches as they first show, at the fixed scale: from the left when they all fit (the rest
+ *  of the row stays empty), else the part around the gene's start. */
+function openStart(): [number, number] {
+  const fits = span();
+  const all = total();
+  if (all <= fits) return [0, fits];
+  let cum = 0;
+  let start = 0;
+  for (const r of scene.windows) {
+    if (r[1] >= 0) {
+      start = cum + Math.max(0, -r[0]);
+      break;
+    }
+    cum += r[1] - r[0];
+    start = cum;
+  }
+  const a = Math.max(0, Math.min(all - fits, start - fits / 2));
+  return [a, a + fits];
 }
 /** What is in view: positions on the chromosome, or along the open stretches laid end to end. */
 function view(): [number, number] {
@@ -577,7 +605,7 @@ function axisAt(x: number): number {
   return best.u + P(best, Math.max(best.x0, Math.min(best.x1, x))) - best.a;
 }
 function setView(a: number, b: number): void {
-  const [e0, e1] = scene.mode === "open" ? [0, total()] : scene.extent;
+  const [e0, e1] = scene.mode === "open" ? [0, reach()] : scene.extent;
   const width = Math.max(MINSPAN, Math.min(e1 - e0, b - a));
   const mid = (a + b) / 2;
   a = mid - width / 2;
@@ -963,7 +991,7 @@ cv.addEventListener("keydown", (e) => {
 });
 $("zin").onclick = () => zoom(0.5);
 $("zout").onclick = () => zoom(2);
-const home = () => (scene.mode === "open" ? setView(0, total()) : setView(scene.window[0], scene.window[1]));
+const home = () => (scene.mode === "open" ? setView(0, reach()) : setView(scene.window[0], scene.window[1]));
 $("zall").onclick = home;
 $("dna-left").onclick = () => {
   if (scene.piece != null) scene.piece -= Math.round(scene.pieceBases / 2);
