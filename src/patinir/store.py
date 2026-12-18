@@ -46,6 +46,9 @@ class AccessibilityStore:
         self.step: int = about["step"]
         self.window: tuple[int, int] = tuple(about["window"])
         self.unit: str = about.get("unit", "")
+        #: when the groups are steps along an axis (each with a ``position``): its ``label`` and
+        #: the names of its ``low`` and ``high`` ends
+        self.axis: dict | None = about.get("axis")
         self.regions: dict[str, list] = about["regions"]
         self._values = self._group["values"]
         self._owners: dict[str, list[tuple[int, int, int]]] = {}
@@ -222,11 +225,14 @@ def write(
     window: tuple[int, int],
     unit: str,
     source: dict | None = None,
+    axis: dict | None = None,
 ) -> Path:
     """Write an accessibility store. ``windows`` gives, one by one, where a window lies (``id``,
     ``symbol``, ``chrom``, ``start``, ``end``, ``tss``, ``strand``) and its values (groups x
-    positions); ``n_windows`` how many will come. A zip is written once: an existing file is
-    replaced."""
+    positions); ``n_windows`` how many will come. Groups that are steps along an axis (a
+    position in the lobule, a time) are given in its order, each with a ``position``, and
+    ``axis`` names it: ``{"label": "Lobule position", "low": "portal", "high": "central"}``.
+    A zip is written once: an existing file is replaced."""
     path = Path(path)
     n_positions = (window[1] - window[0]) // step + 1
     tmp = path.with_name(path.name + ".part")
@@ -248,7 +254,7 @@ def write(
     reach = {chrom: max(last for _, last, _ in rows) + 1 for chrom, rows in owned.items() if rows}
     about = {"kind": "accessibility", "format": FORMAT, "genome": genome, "groups": groups, "step": step,
              "window": list(window), "unit": unit, "source": source or {}, "regions": regions,
-             "along": {"levels": list(LEVELS), "chromosomes": reach}}
+             "along": {"levels": list(LEVELS), "chromosomes": reach}, **({"axis": axis} if axis else {})}
     codec = BloscCodec(cname="zstd", clevel=5, shuffle="bitshuffle")
     store = ZipStore(tmp, mode="w", compression=zipfile.ZIP_STORED)
     group = zarr.create_group(store, attributes={"patinir": about})

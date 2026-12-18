@@ -310,14 +310,22 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   y += genes.h;
   const rib = { y, h: open ? 34 : 0 };
   y += open ? 34 : 8;
+  // gi -1: the trend of a track whose groups are steps along an axis
   const rows: { t: TrackState; gi: number; y: number; isRef: boolean }[] = [];
+  const bands: { t: TrackState; y: number }[] = [];
+  const BAND = 40;
   const titles: { t: TrackState; y: number }[] = [];
   for (const t of scene.tracks) {
     if (several) {
       titles.push({ t, y });
       y += 18;
     }
-    t.info.groups.forEach((g, gi) => {
+    if (t.info.axis) {
+      rows.push({ t, gi: -1, y, isRef: false });
+      y += TH + 6;
+      bands.push({ t, y });
+      y += BAND + 8;
+    } else t.info.groups.forEach((g, gi) => {
       const isRef = g.id === scene.ref[t.info.id];
       rows.push({ t, gi, y, isRef });
       y += TH + 8;
@@ -494,7 +502,8 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   }
   for (const row of rows) {
     const { t, gi, isRef } = row;
-    const g = t.info.groups[gi];
+    const trend = gi < 0;
+    const g = t.info.groups[trend ? 0 : gi];
     const f = open ? t.own : (t.field ?? t.own);
     const base = row.y + TH;
     const ymax = scale.get(t.info.id)! * 1.08;
@@ -506,14 +515,18 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       ctx.fillRect(s.x0, row.y, s.x1 - s.x0, TH);
       if (!f) continue;
       const cols = Math.max(1, Math.round((s.x1 - s.x0) * dpr));
-      const c = columns(f, s, cols, f.values[gi], refValues(f, t.info, refId));
+      // a trend: from the axis' low end to its high end, on the mean as the quiet shape
+      const c = trend
+        ? columns(f, s, cols, f.values[f.values.length - 1], f.values[0])
+        : columns(f, s, cols, f.values[gi], refValues(f, t.info, refId));
+      const quiet = trend ? columns(f, s, cols, f.mean, f.mean) : c;
       clip(s.x0, row.y, s.x1 - s.x0, TH, () => {
         // the landscape, quiet: what the compared group has, pale; this group's own, a thin line
         ctx.fillStyle = C.ink;
         ctx.globalAlpha = isRef ? 0.14 : 0.07;
         for (let k = 0; k < cols; k++) {
           if (!c.has[k]) continue;
-          const yr = Y(c.r[k]);
+          const yr = Y(quiet.r[k]);
           ctx.fillRect(s.x0 + k * inv, yr, inv * 1.5, base - yr);
         }
         ctx.globalAlpha = 1;
@@ -544,8 +557,8 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
             pen = false;
             continue;
           }
-          if (pen) ctx.lineTo(s.x0 + k * inv, Y(c.v[k]));
-          else ctx.moveTo(s.x0 + k * inv, Y(c.v[k]));
+          if (pen) ctx.lineTo(s.x0 + k * inv, Y(quiet.v[k]));
+          else ctx.moveTo(s.x0 + k * inv, Y(quiet.v[k]));
           pen = true;
         }
         ctx.stroke();
@@ -573,6 +586,26 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.fillStyle = C.ink3;
     const gl = String(gv);
     ctx.fillText(gl, tx1 - ctx.measureText(gl).width - 3, Y(gv) - 3);
+    if (trend && t.info.axis) {
+      const axis = t.info.axis;
+      if (narrow) halo(`${axis.label}: ${axis.low} to ${axis.high}`, tx0 + 6, row.y + 14, F(500, 11), C.ink);
+      else {
+        let ly = row.y + 16;
+        ctx.fillStyle = C.ink;
+        for (const line of wrap(ctx, axis.label, G - 14, F(500, 12.5))) {
+          ctx.font = F(500, 12.5);
+          ctx.fillText(line, 0, ly);
+          ly += 15;
+        }
+        ctx.fillStyle = C.ink3;
+        for (const line of wrap(ctx, `from ${axis.low} to ${axis.high}`, G - 14, F(400, 11))) {
+          ctx.font = F(400, 11);
+          ctx.fillText(line, 0, ly);
+          ly += 13;
+        }
+      }
+      continue;
+    }
     const count = g.cells == null ? "" : `${g.cells.toLocaleString("en-GB")} cells`;
     const against = refId === "mean" ? "the mean" : (t.info.groups.find((x) => x.id === refId)?.label ?? "");
     if (narrow) halo(isRef ? g.label : `${g.label} vs ${against}`, tx0 + 6, row.y + 14, F(500, 11), C.ink);
@@ -592,6 +625,57 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
           ly += 13;
         }
       }
+    }
+  }
+
+  // along an axis without steps: a band under the trend, from the axis' low end (top) to its high
+  // end (bottom), coloured by how much more or less open a place is there than the mean along
+  // the axis; the model's values are joined between the positions it was read at, and closed
+  // places stay pale
+  for (const band of bands) {
+    const f = open ? band.t.own : (band.t.field ?? band.t.own);
+    const groups = band.t.info.groups;
+    const most = scale.get(band.t.info.id)!;
+    const n = groups.length;
+    const at = groups.map((g, gi) => g.position ?? gi);
+    const hpx = Math.max(2, Math.round(BAND * dpr));
+    for (const s of segs) {
+      ctx.fillStyle = C.well;
+      ctx.fillRect(s.x0, band.y, s.x1 - s.x0, BAND);
+      if (!f || n < 2) continue;
+      const cols = Math.max(1, Math.round((s.x1 - s.x0) * dpr));
+      const per = groups.map((_, gi) => columns(f, s, cols, f.values[gi], f.mean));
+      const img = ctx.createImageData(cols, hpx);
+      for (let k = 0; k < cols; k++) {
+        const has = per[0].has[k];
+        const m = per[0].r[k];
+        for (let row = 0; row < hpx; row++) {
+          const o = (row * cols + k) * 4;
+          let strength = 0;
+          let pole = hi;
+          if (has) {
+            const p = at[0] + ((at[n - 1] - at[0]) * row) / (hpx - 1);
+            let a = 0;
+            while (a < n - 2 && at[a + 1] < p) a++;
+            const w = (p - at[a]) / (at[a + 1] - at[a] || 1);
+            const value = per[a].v[k] * (1 - w) + per[a + 1].v[k] * w;
+            const t = Math.max(-1, Math.min(1, Math.log2((value + 0.03) / (m + 0.03))));
+            strength = Math.abs(t) * Math.min(1, Math.max(value, m) / (0.12 * most));
+            pole = t < 0 ? lo : hi;
+          }
+          img.data[o] = well[0] + (pole[0] - well[0]) * strength;
+          img.data[o + 1] = well[1] + (pole[1] - well[1]) * strength;
+          img.data[o + 2] = well[2] + (pole[2] - well[2]) * strength;
+          img.data[o + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, Math.round(s.x0 * dpr), Math.round(band.y * dpr));
+    }
+    if (!narrow && band.t.info.axis) {
+      ctx.font = F(400, 10.5);
+      ctx.fillStyle = C.ink2;
+      ctx.fillText(band.t.info.axis.low, 0, band.y + 10);
+      ctx.fillText(band.t.info.axis.high, 0, band.y + BAND - 2);
     }
   }
 

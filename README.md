@@ -12,6 +12,9 @@ The first thing it opens is the positional output of a [ChromatinHD](https://git
 - **The change**, a row a group: where it is more open (red) or less open (blue) than the group
   you compare it with: the difference filled in full colour (at 2-fold), the landscape itself
   a pale shape and a hairline.
+- **Changes along an axis** (a position in the lobule, a time): when a model's groups are steps
+  along one, a row shows the trend from its low end to its high end, over a band in which the
+  colour runs continuously along the axis.
 - **Along the whole chromosome**: from one gene's surroundings out to the chromosome and back,
   read at the zoom that fits (a few milliseconds a look).
 - **The largest changes in the genome**, as a list to jump from: you need not know the gene

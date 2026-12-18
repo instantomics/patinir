@@ -80,6 +80,12 @@ def test_a_model_is_opened_in_the_viewer(tmp_path):
              {"id": "G2", "symbol": "Abd2", "chrom": "chr1", "start": 5000, "end": 7000, "tss": 6000, "strand": -1}]
     path = stores.write(tmp_path / "model.zarr.zip", zip(where, values), n_windows=2, genome="tiny", groups=groups,
                         step=50, window=(-1000, 1000), unit="insertions per 100 cells per 100 bp")
+    # the same groups as steps along an axis keep its name and their places
+    along = [{**g, "position": float(i)} for i, g in enumerate(groups)]
+    axis = {"label": "Time", "low": "before", "high": "after"}
+    timed = stores.write(tmp_path / "timed.zarr.zip", zip(where, values), n_windows=2, genome="tiny", groups=along,
+                         step=50, window=(-1000, 1000), unit="x", axis=axis)
+    assert AccessibilityStore(timed).axis == axis and AccessibilityStore(timed).groups[1]["position"] == 1.0
     opened = AccessibilityStore(path)
     assert len(opened) == 2 and opened.index("abd2") == 1 and np.array_equal(opened.values(1), values[1])
     # by place in the genome: the model's own values, the second gene's the other way round

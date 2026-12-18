@@ -29,6 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     chd.add_argument("--genome", required=True, help="the genome's name, e.g. GRCm39")
     chd.add_argument("--genes", help="genes.npz of that genome (patinir genes), for the genes' names")
     chd.add_argument("--labels", help='the groups\' names as JSON: \'{"KO_PBS": "Lhx2 KO + PBS"}\'')
+    chd.add_argument("--positions", help='groups that are steps along an axis: where each lies, as JSON: '
+                     '\'{"Hep_PV": 0, "Hep_Mid": 0.5, "Hep_CV": 1}\'')
+    chd.add_argument("--axis", help='that axis: its name and its two ends, "Lobule position,portal,central"')
 
     serve = sub.add_parser("serve", help="the viewer on a project file or one store")
     serve.add_argument("what")
@@ -53,7 +56,10 @@ def main(argv: list[str] | None = None) -> int:
 
         out = from_chromatinhd(
             args.folder, args.out, genome=args.genome, annotation=Annotation.load(args.genes) if args.genes else None,
-            labels=json.loads(args.labels) if args.labels else None, progress=progress)
+            labels=json.loads(args.labels) if args.labels else None,
+            positions=json.loads(args.positions) if args.positions else None,
+            axis=dict(zip(("label", "low", "high"), (x.strip() for x in args.axis.split(",")), strict=True)) if args.axis else None,
+            progress=progress)
         print(f"{out} ({out.stat().st_size / 1e6:.0f} MB)")
     else:
         import uvicorn

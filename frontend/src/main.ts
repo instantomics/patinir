@@ -444,7 +444,9 @@ function words(): void {
     if (field) field.hidden = !scene.tracks.some((x) => x.info.id === t.id);
   }
   const first = scene.tracks[0];
-  $("legend-less").textContent = first ? `less open than ${refLabel(first.info.id)}` : "less open";
+  const axis = first?.info.axis;
+  $("legend-less").textContent = axis ? `more open towards ${axis.low}` : first ? `less open than ${refLabel(first.info.id)}` : "less open";
+  $("legend-more").textContent = axis ? `towards ${axis.high}` : "more open";
   const [w0, w1] = view();
   const width = w1 - w0;
   const step = width >= 2e6 ? 100000 : width >= 20000 ? 1000 : width >= 2000 ? 100 : 10;
@@ -514,7 +516,7 @@ function references(): void {
   const box = $("refs");
   box.innerHTML = "";
   for (const t of project.tracks) {
-    if (!t.groups?.length) continue;
+    if (!t.groups?.length || t.axis) continue;
     const field = document.createElement("div");
     field.className = "field";
     const id = `ref-${t.id}`;
@@ -646,8 +648,9 @@ async function changes(): Promise<void> {
   if (!group.options.length) {
     for (const g of t.groups) group.add(new Option(g.label, g.id));
     for (const g of [...t.groups, { id: "mean", label: "The mean of the groups" }]) ref.add(new Option(g.label, g.id));
-    ref.value = scene.ref[t.id] ?? t.reference;
-    group.value = t.groups.find((g) => g.id !== ref.value)?.id ?? t.groups[0].id;
+    // along an axis: its high end against its low end
+    ref.value = t.axis ? t.groups[0].id : (scene.ref[t.id] ?? t.reference);
+    group.value = t.axis ? t.groups[t.groups.length - 1].id : (t.groups.find((g) => g.id !== ref.value)?.id ?? t.groups[0].id);
     group.onchange = ref.onchange = () => {
       shown = 12;
       void changes();
@@ -676,7 +679,7 @@ async function changes(): Promise<void> {
       b.title = `${c.chrom}:${num(c.start)}–${num(c.end)}`;
       b.onclick = () => {
         const pad = Math.max(2500, (c.end - c.start) * 3);
-        scene.ref[t.id] = ref.value;
+        if (!t.axis) scene.ref[t.id] = ref.value;
         const select = document.getElementById(`ref-${t.id}`) as HTMLSelectElement | null;
         if (select) select.value = ref.value;
         scene.mode = "whole";
@@ -733,6 +736,19 @@ function showTip(x: number, y: number): void {
     });
   }
   html += "</table>";
+  for (const t of scene.tracks) {
+    // along an axis: the curve at this place, from its low end to its high end
+    const f = scene.mode === "open" ? t.own : (t.field ?? t.own);
+    const axis = t.info.axis;
+    const i = f && axis ? nearest(f, pos, Math.max(f.level || f.step, 3 * perPixel)) : -1;
+    if (!f || !axis || i < 0) continue;
+    const values = t.info.groups.map((_, gi) => f.values[gi][i]);
+    const most = Math.max(0.3, ...values);
+    const at = t.info.groups.map((g, gi) => `${(6 + (g.position ?? gi / Math.max(1, values.length - 1)) * 138).toFixed(1)},${(32 - (values[gi] / most) * 26).toFixed(1)}`);
+    html += `<svg width="150" height="48" viewBox="0 0 150 48" style="display:block;margin-top:6px"><polyline points="${at.join(" ")}" fill="none" stroke="currentColor" stroke-width="1.5"/>` +
+      at.map((p) => `<circle cx="${p.split(",")[0]}" cy="${p.split(",")[1]}" r="2.4" fill="currentColor"/>`).join("") +
+      `<text x="6" y="46" font-size="10" fill="currentColor" opacity=".6">${esc(axis.low)}</text><text x="144" y="46" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">${esc(axis.high)}</text></svg>`;
+  }
   const reach = Math.max(8, 3 * perPixel);
   const near = scene.motifs.filter((m) => m.at.some((q) => q <= pos + reach && q + m.width >= pos - reach)).map((m) => m.name);
   if (near.length) html += `<div class="sites">Sites here: ${esc(near.join(", "))}</div>`;
@@ -909,7 +925,8 @@ async function start(): Promise<void> {
     return;
   }
   document.title = `${project.title} · patinir`;
-  for (const t of project.tracks) scene.ref[t.id] = t.reference;
+  // steps along an axis are read against their mean
+  for (const t of project.tracks) scene.ref[t.id] = t.axis ? "mean" : t.reference;
   for (const pair of (want.get("ref") ?? "").split(";")) {
     const [track, group] = pair.split(":");
     if (track && group && project.tracks.some((t) => t.id === track)) scene.ref[track] = group;

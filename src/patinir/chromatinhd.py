@@ -28,11 +28,15 @@ def convert(
     genome: str,
     annotation: Annotation | None = None,
     labels: dict[str, str] | None = None,
+    positions: dict[str, float] | None = None,
+    axis: dict | None = None,
     progress=None,
 ) -> Path:
     """Write the store ``out`` from a ``RegionPositional`` folder (a model's ``scoring/
     regionpositional``). ``annotation`` gives the genes their names (without it they keep their
-    ids), ``labels`` the groups theirs (``{"KO_PBS": "Lhx2 KO + PBS"}``). Genes the model was not
+    ids), ``labels`` the groups theirs (``{"KO_PBS": "Lhx2 KO + PBS"}``). Groups that are steps
+    along an axis get ``positions`` (``{"Hep_PV": 0, "Hep_Mid": 0.5, "Hep_CV": 1}``) and ``axis``
+    its name and ends (``{"label": "Lobule position", "low": "portal", "high": "central"}``). Genes the model was not
     scored for are left out. Values are kept as ChromatinHD draws them: the chance of an insertion
     at a position, per 100 cells and 100 bp (not its logarithm, which the folder holds)."""
     import pandas as pd  # the clustering's table is a pandas pickle
@@ -48,6 +52,11 @@ def convert(
          **({"cells": int(clusters.loc[c, "n_cells"])} if "n_cells" in clusters.columns else {})}
         for c in clusters.index
     ]
+    in_file = [g["id"] for g in groups]
+    order = list(range(len(groups)))
+    if positions:  # steps along an axis: in its order, each with where it lies
+        order.sort(key=lambda i: positions[groups[i]["id"]])
+        groups = [{**groups[i], "position": float(positions[groups[i]["id"]])} for i in order]
     key = "gene" if "gene" in rows[0] else next(iter(rows[0]))
     scored = [r for r in rows if (folder / "probs" / f"{r[key]}.zarr").exists()]
     step = None
@@ -57,7 +66,7 @@ def convert(
         for n, r in enumerate(scored):
             z = zarr.open_group(folder / "probs" / f"{r[key]}.zarr", mode="r")
             name = next(k for k in z.array_keys() if k not in ("cluster", "coord"))
-            if list(z["cluster"][:]) != [g["id"] for g in groups]:
+            if [str(c) for c in z["cluster"][:]] != in_file:
                 raise ValueError(f"{r[key]}: its clusters are not the clustering's")
             coord = z["coord"][:]
             if step is None:
@@ -70,11 +79,11 @@ def convert(
                      "strand": int(float(r["strand"]))}
             if progress:
                 progress(n + 1, len(scored))
-            yield where, np.exp(z[name][:]).astype(np.float32)
+            yield where, np.exp(z[name][:]).astype(np.float32)[order]
 
     first = zarr.open_group(folder / "probs" / f"{scored[0][key]}.zarr", mode="r")["coord"][:2]
     return store.write(
         out, windows(), n_windows=len(scored), genome=genome, groups=groups,
-        step=int(first[1] - first[0]), window=window, unit=UNIT,
+        step=int(first[1] - first[0]), window=window, unit=UNIT, axis=axis,
         source={"made_by": "ChromatinHD", "from": "RegionPositional", "genes_not_scored": len(rows) - len(scored)},
     )

@@ -4,6 +4,8 @@ export interface Group {
   id: string;
   label: string;
   cells?: number;
+  /** where it lies, when the groups are steps along an axis */
+  position?: number;
 }
 export interface TrackInfo {
   id: string;
@@ -17,6 +19,8 @@ export interface TrackInfo {
   reference: string;
   /** how far its windows reach on each chromosome */
   chromosomes: Record<string, number>;
+  /** when the groups are steps along an axis: its name and its two ends */
+  axis?: { label: string; low: string; high: string } | null;
 }
 export interface AlongOut {
   level: number;

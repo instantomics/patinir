@@ -68,7 +68,7 @@ def describe(project: Project) -> dict:
             s = t.store
             about.update(groups=s.groups, step=s.step, window=list(s.window), unit=s.unit, windows=len(s),
                          reference=t.reference or s.groups[0]["id"], source=s.about.get("source", {}),
-                         chromosomes=s.chromosomes)
+                         chromosomes=s.chromosomes, axis=s.axis)
         tracks.append(about)
     start = dict(project.start)
     if "gene" not in start:  # a first gene to open on: the first one a track has
