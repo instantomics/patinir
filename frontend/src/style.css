@@ -138,4 +138,5 @@ canvas.pick { cursor: pointer; }
 .dna { display: flex; flex-direction: column; gap: 6px; }
 .dna-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
 .dna-btns { display: inline-flex; gap: 5px; }
-#dna-cv { cursor: default; }
+#dna-cv { cursor: grab; touch-action: pan-y; }
+#dna-cv.grab { cursor: grabbing; }

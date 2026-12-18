@@ -237,11 +237,12 @@ function around(): void {
 // ---- the DNA of a piece, in a panel of its own under the tracks ---------------------------
 const PAIR: Record<string, string> = { A: "T", C: "G", G: "C", T: "A", N: "N" };
 let piece: {
-  key: string; r0: number; text: string; sites: { id: string; name: string; width: number; at: number[] }[];
+  gene: string; r0: number; text: string; sites: { id: string; name: string; width: number; at: number[] }[];
   imp: { title: string; strongest: number; largest: number; tracks: { label: string; values: Float32Array }[] } | null;
 } | null = null;
 let everyMotif = false; // in the DNA: every motif with a site there, or only those shown in the tracks
 let pieceTimer = 0;
+let wanted_ = ""; // the stretch last asked for
 function pieceBases(): number {
   const W = stage.clientWidth;
   return Math.max(30, Math.floor((W - (W < 560 ? 0 : 124)) / 9));
@@ -256,16 +257,22 @@ function dna(): void {
   box.hidden = false;
   const n = scene.pieceBases;
   const r0 = Math.round(scene.piece - n / 2);
-  const key = `${locus.gene.id}:${r0}:${n}`;
-  if (!piece || piece.key !== key) {
+  // more than is shown is read at once (two pieces on either side), so that the sequence can be
+  // moved along without waiting; read again when what is shown comes near its end
+  const held_ = piece && piece.gene === locus.gene.id ? piece : null;
+  const room = held_ ? Math.min(r0 - held_.r0, held_.r0 + held_.text.length - (r0 + n)) : -1;
+  if (room < n / 2 && wanted_ !== `${locus.gene.id}:${Math.round(r0 / n)}`) {
+    wanted_ = `${locus.gene.id}:${Math.round(r0 / n)}`;
+    const c0 = r0 - 2 * n;
+    const m = 5 * n;
     window.clearTimeout(pieceTimer);
     const here = locus;
     pieceTimer = window.setTimeout(() => {
-      const g0 = Math.max(0, here.strand === 1 ? here.tss + r0 : here.tss - r0 - n);
+      const g0 = Math.max(0, here.strand === 1 ? here.tss + c0 : here.tss - c0 - m);
       Promise.all([
-        get<{ start: number; sequence: string }>("sequence", { chrom: here.chrom, start: g0, end: g0 + n }),
-        get<Record<string, SitesOut>>("motifs", { chrom: here.chrom, start: g0, end: g0 + n, ids: "*" }),
-        get<{ title: string; strongest: number; largest: number; tracks: { label: string; values: string }[] }>("bases", { chrom: here.chrom, start: g0, end: g0 + n }),
+        get<{ start: number; sequence: string }>("sequence", { chrom: here.chrom, start: g0, end: g0 + m }),
+        get<Record<string, SitesOut>>("motifs", { chrom: here.chrom, start: g0, end: g0 + m, ids: "*" }),
+        get<{ title: string; strongest: number; largest: number; tracks: { label: string; values: string }[] }>("bases", { chrom: here.chrom, start: g0, end: g0 + m }),
       ]).then(([s, found, per]) => {
         if (locus !== here) return;
         const text = here.strand === 1 ? s.sequence : s.sequence.split("").reverse().map((c) => PAIR[c] ?? "N").join("");
@@ -278,7 +285,7 @@ function dna(): void {
               return { label: t.label, values: here.strand === 1 ? values : values.reverse() };
             }) }
           : null;
-        piece = { key, r0, text, sites, imp };
+        piece = { gene: here.gene.id, r0: c0, text, sites, imp };
         paint();
       }, () => undefined);
     }, 60);
@@ -295,10 +302,11 @@ function paint(): void {
   const n = scene.pieceBases;
   const r0 = Math.round(scene.piece - n / 2);
   const cw = (W - G) / n;
-  const ready = piece && piece.r0 === r0 && piece.text.length === n ? piece : null;
+  const ready = piece && piece.gene === locus.gene.id && piece.r0 <= r0 && piece.r0 + piece.text.length >= r0 + n ? piece : null;
+  const o = ready ? r0 - ready.r0 : 0; // where the shown bases start in what was read
   const [g0, g1] = stretch(r0, r0 + n - 1);
-  $("dna-title").textContent = `DNA at ${dist(r0 + n / 2, 10)} from the start · ${locus.chrom}:${num(g0)}–${num(g1 - 1)} · ${n} bases, as the strand of ${locus.gene.name} reads`;
-  const all = ready ? ready.sites : [];
+  $("dna-title").textContent = `DNA at ${dist(r0 + n / 2, 10)} from the start · ${locus.chrom}:${num(g0)}–${num(g1 - 1)} · ${n} bases, as the strand of ${locus.gene.name} reads · drag it to move along`;
+  const all = ready ? ready.sites.filter((m) => m.at.some((q) => q + m.width > r0 && q < r0 + n)) : [];
   const rows = everyMotif ? all : all.filter((m) => chosen.includes(m.id));
   const others = all.length - rows.length;
   const more = $("dna-all");
@@ -348,7 +356,7 @@ function paint(): void {
   x.textAlign = "center";
   x.font = `600 ${Math.min(13, cw * 1.3)}px ${mono}`;
   for (let i = 0; i < n; i++) {
-    const letter = ready.text[i];
+    const letter = ready.text[o + i];
     const bx = G + i * cw;
     x.fillStyle = v("--panel");
     x.fillRect(bx, top, cw - 1, 18);
@@ -364,7 +372,7 @@ function paint(): void {
     // how much each base counts: its letter as tall as that, upside down under the line when it
     // counts against; the tallest letter of the piece fills the row, unless the piece counts for little
     let tallest = imp.strongest * 0.12;
-    for (const t of imp.tracks) for (const value of t.values) tallest = Math.max(tallest, Math.abs(value));
+    for (const t of imp.tracks) for (let i = 0; i < n; i++) tallest = Math.max(tallest, Math.abs(t.values[o + i] ?? 0));
     x.font = `400 11px ${sans}`;
     x.fillStyle = v("--ink-3");
     x.fillText(`${imp.title} · tallest letter here: ${Math.round((tallest / imp.largest) * 100)}% of the strongest base`, G + 2, y + 11);
@@ -380,9 +388,9 @@ function paint(): void {
       x.textAlign = "center";
       x.font = `700 14px ${mono}`;
       for (let i = 0; i < n; i++) {
-        const height = ((t.values[i] ?? 0) / tallest) * (IH - 2) * 0.58;
+        const height = ((t.values[o + i] ?? 0) / tallest) * (IH - 2) * 0.58;
         if (Math.abs(height) < 0.7) continue;
-        const letter = ready!.text[i];
+        const letter = ready!.text[o + i];
         x.save();
         x.translate(G + i * cw + cw / 2 - 0.5, mid);
         x.scale(Math.min(1, cw / 9), height / 10);
@@ -453,6 +461,7 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     scene.motifs = [];
     scene.piece = null;
     piece = null;
+    wanted_ = "";
     scene.windows = [found.window];
     scene.u0 = 0;
     scene.u1 = total();
@@ -959,6 +968,39 @@ $("dna-all").onclick = () => {
   everyMotif = !everyMotif;
   paint();
 };
+// the sequence itself moves: drag it, or scroll sideways over it
+const dcv = $<HTMLCanvasElement>("dna-cv");
+let slid: { x: number; piece: number } | null = null;
+const baseWidth = () => (stage.clientWidth - (stage.clientWidth < 560 ? 0 : 124)) / scene.pieceBases;
+const slide = (to: number) => {
+  scene.piece = Math.max(scene.extent[0], Math.min(scene.extent[1], to));
+  request();
+};
+dcv.addEventListener("pointerdown", (e) => {
+  if (scene.piece == null) return;
+  slid = { x: e.clientX, piece: scene.piece };
+  try {
+    dcv.setPointerCapture(e.pointerId);
+  } catch {
+    /* fine */
+  }
+  dcv.classList.add("grab");
+});
+dcv.addEventListener("pointermove", (e) => {
+  if (slid) slide(slid.piece - (e.clientX - slid.x) / baseWidth());
+});
+const slidEnd = () => {
+  slid = null;
+  dcv.classList.remove("grab");
+};
+dcv.addEventListener("pointerup", slidEnd);
+dcv.addEventListener("pointercancel", slidEnd);
+dcv.addEventListener("wheel", (e) => {
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
+  if (!d || scene.piece == null) return;
+  e.preventDefault();
+  slide(scene.piece + d / baseWidth());
+}, { passive: false });
 $("dna-close").onclick = () => {
   scene.piece = null;
   request();
