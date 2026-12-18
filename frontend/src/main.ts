@@ -41,7 +41,7 @@ let opening = 0;
 const asked = new WeakMap<Field, number>(); // the width of the view a field was read for
 const scene: Scene = {
   extent: [-100000, 100000], window: [-100000, 100000], tracks: [], genes: [], genesNote: "", motifs: [],
-  motifsNote: "", ref: {}, draw: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], piece: null, pieceBases: 100, importance: null,
+  motifsNote: "", ref: {}, draw: {}, full: {}, mode: "whole", v0: -100000, v1: 100000, u0: 0, u1: 200000, hover: null, windows: [], piece: null, pieceBases: 100, importance: null,
 };
 
 // ---- the address: what is shown, after the # ------------------------------------------
@@ -60,6 +60,8 @@ function remember(): void {
   if (refs.length) p.set("ref", refs.join(";"));
   const drawn = project.tracks.filter((t) => scene.draw[t.id] && scene.draw[t.id] !== drawOf(t)).map((t) => `${t.id}:${scene.draw[t.id]}`);
   if (drawn.length) p.set("draw", drawn.join(";"));
+  const scaled = project.tracks.filter((t) => scene.full[t.id] && scene.full[t.id] !== (t.full_at ?? 2)).map((t) => `${t.id}:${scene.full[t.id]}`);
+  if (scaled.length) p.set("scale", scaled.join(";"));
   if (chosen.length) p.set("motifs", chosen.join(","));
   try {
     history.replaceState(null, "", `#${p.toString().replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%3B/g, ";")}`);
@@ -519,6 +521,7 @@ function request(): void {
 /** How a track is drawn unless someone chose: as its file says, else bands when its groups are many. */
 function drawOf(t: TrackInfo): "rows" | "band" {
   if (t.axis || (t.groups?.length ?? 0) < 3) return "rows";
+  if (t.draw === "band" || t.draw === "rows") return t.draw;
   if (t.source?.draw === "band" || t.source?.draw === "rows") return t.source.draw;
   return t.groups.length > 8 ? "band" : "rows";
 }
@@ -552,6 +555,9 @@ function words(): void {
   const axis = first?.info.axis;
   $("legend-less").textContent = axis ? `more open towards ${axis.low}` : first ? `less open than ${refLabel(first.info.id)}` : "less open";
   $("legend-more").textContent = axis ? `towards ${axis.high}` : "more open";
+  const full = (first && !axis && scene.full[first.info.id]) || 2;
+  $("legend-lo").textContent = `${({ 2: "½", 4: "¼", 8: "⅛" } as Record<number, string>)[full] ?? `1/${full}`}×`;
+  $("legend-hi").textContent = `${full}×`;
   const [w0, w1] = view();
   const width = w1 - w0;
   const step = width >= 2e6 ? 100000 : width >= 20000 ? 1000 : width >= 2000 ? 100 : 10;
@@ -709,6 +715,21 @@ function references(): void {
       how.appendChild(seg);
       box.appendChild(how);
     }
+    // the change at which the colour is full: wider for changes that go far beyond twofold
+    const scale = document.createElement("div");
+    scale.className = "field";
+    scale.innerHTML = `<label class="lab" for="${esc(id)}-full">Full colour at${named ? ` · ${esc(t.label)}` : ""}</label>`;
+    const pick = document.createElement("select");
+    pick.id = `${id}-full`;
+    for (const n of [...new Set([2, 4, 8, 16, 32, scene.full[t.id]])].sort((a, b) => a - b)) pick.add(new Option(`${n}×`, String(n)));
+    pick.value = String(scene.full[t.id]);
+    pick.onchange = () => {
+      for (const x of with_) scene.full[x.id] = Number(pick.value);
+      words();
+      request();
+    };
+    scale.appendChild(pick);
+    box.appendChild(scale);
   }
 }
 function recents(): void {
@@ -911,7 +932,7 @@ function showTip(x: number, y: number): void {
         if (Math.max(value, r) < 0.15) ratio = "–";
         else {
           const q = (value + 0.03) / (r + 0.03);
-          ratio = `<i class="sw" style="background:${layout!.ramp[rampIndex(value, r)]}"></i>${q >= 10 ? q.toFixed(0) : q.toFixed(q >= 1 ? 1 : 2)}×`;
+          ratio = `<i class="sw" style="background:${layout!.ramp[rampIndex(value, r, scene.full[t.info.id] ?? 2)]}"></i>${q >= 10 ? q.toFixed(0) : q.toFixed(q >= 1 ? 1 : 2)}×`;
         }
       }
       html += `<tr><td>${esc(g.label)}</td><td class="n">${value.toFixed(2)}</td><td class="r">${ratio}</td></tr>`;
@@ -1144,6 +1165,11 @@ async function start(): Promise<void> {
   // steps along an axis are read against their mean
   for (const t of project.tracks) scene.ref[t.id] = t.axis ? "mean" : t.reference;
   for (const t of project.tracks) scene.draw[t.id] = drawOf(t);
+  for (const t of project.tracks) scene.full[t.id] = t.full_at && t.full_at > 1 ? t.full_at : 2;
+  for (const pair of (want.get("scale") ?? "").split(";")) {
+    const [track, n] = pair.split(":");
+    if (project.tracks.some((t) => t.id === track) && Number(n) > 1) scene.full[track] = Number(n);
+  }
   for (const pair of (want.get("draw") ?? "").split(";")) {
     const [track, how] = pair.split(":");
     if (project.tracks.some((t) => t.id === track) && (how === "rows" || how === "band")) scene.draw[track] = how;

@@ -25,6 +25,9 @@ export interface TrackInfo {
   axis?: { label: string; low: string; high: string } | null;
   /** what it was made from; a prediction for variants of the sequence says how it is best drawn
    *  and where each group's sequence differs: (position in the genome, base, new base) */
+  /** as its project says: rows or band, and the change (a ratio) at which the colour is full */
+  draw?: string | null;
+  full_at?: number | null;
   source?: { draw?: string; variants?: { id: string; chrom?: string; edits: [number, string, string][] }[] };
 }
 export interface AlongOut {

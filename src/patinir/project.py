@@ -118,13 +118,18 @@ class PerBase:
 @dataclass
 class Track:
     """One track. ``kind`` ``accessibility``: a model's accessibility per group (``store``),
-    the others coloured against the group ``reference`` when the viewer opens."""
+    the others coloured against the group ``reference`` when the viewer opens (a group's id,
+    ``"mean"`` or ``"above"``). ``draw``: ``"rows"`` (a row a group) or ``"band"`` (the compared
+    group as a row, a thin band for each other). ``full_at``: the change at which the colour is
+    full, as a ratio (2: twice or half as open; 8 for changes that go much further)."""
 
     id: str
     label: str
     kind: str = "accessibility"
     store: AccessibilityStore | None = None
     reference: str | None = None
+    draw: str | None = None
+    full_at: float | None = None
 
 
 @dataclass
@@ -160,7 +165,7 @@ class Project:
         tracks = [
             Track(id=t["id"], label=t.get("label", t["id"]), kind=t.get("kind", "accessibility"),
                   store=AccessibilityStore(here / t["store"]) if t.get("store") else None,
-                  reference=t.get("reference"))
+                  reference=t.get("reference"), draw=t.get("draw"), full_at=t.get("full_at"))
             for t in spec.get("tracks", [])
         ]
         genome = Genome.from_folder(here / spec["genome"]) if spec.get("genome") else Genome(

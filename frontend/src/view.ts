@@ -64,6 +64,8 @@ export interface Scene {
   ref: Record<string, string>;
   /** per track: a row a group, or the compared group as a row and a thin colour band for each other */
   draw: Record<string, "rows" | "band">;
+  /** per track: the change, as a ratio, at which the colour is full (2: twice or half) */
+  full: Record<string, number>;
   mode: "whole" | "open";
   v0: number;
   v1: number;
@@ -137,8 +139,8 @@ export function nearest(f: Field, rel: number, reach: number): number {
   return Math.abs(f.at[best] - rel) <= reach ? best : -1;
 }
 /** How many times more (or less) open: 0 to 64, 32 is the same, full colour at 2-fold. */
-export function rampIndex(v: number, r: number): number {
-  const t = Math.log2((v + 0.03) / (r + 0.03));
+export function rampIndex(v: number, r: number, full = 2): number {
+  const t = Math.log2((v + 0.03) / (r + 0.03)) / Math.log2(full);
   return Math.round((Math.max(-1, Math.min(1, t)) + 1) * 32);
 }
 
@@ -582,7 +584,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
             const a = Y(c.cv[k]);
             const b = Y(c.cr[k]);
             if (Math.abs(a - b) < 0.3) continue;
-            const idx = rampIndex(c.cv[k], c.cr[k]);
+            const idx = rampIndex(c.cv[k], c.cr[k], scene.full[t.info.id] ?? 2);
             if (idx !== last) {
               ctx.fillStyle = ramp[idx];
               last = idx;
@@ -713,6 +715,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     const f = open ? t.own : (t.field ?? t.own);
     const most = scale.get(t.info.id)!;
     const hpx = Math.max(2, Math.round(SH * dpr));
+    const fullLog = Math.log2(scene.full[t.info.id] ?? 2);
     for (const s of segs) {
       ctx.fillStyle = C.well;
       ctx.fillRect(s.x0, st.y, s.x1 - s.x0, SH);
@@ -724,7 +727,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
         let strength = 0;
         let pole = hi;
         if (c.has[k]) {
-          const d = Math.max(-1, Math.min(1, Math.log2((c.cv[k] + 0.03) / (c.cr[k] + 0.03))));
+          const d = Math.max(-1, Math.min(1, Math.log2((c.cv[k] + 0.03) / (c.cr[k] + 0.03)) / fullLog));
           strength = Math.abs(d) * Math.min(1, Math.max(c.cv[k], c.cr[k]) / (0.12 * most));
           pole = d < 0 ? lo : hi;
         }
