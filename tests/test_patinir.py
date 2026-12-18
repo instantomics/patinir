@@ -76,8 +76,8 @@ def test_a_model_is_opened_in_the_viewer(tmp_path):
 
     groups = [{"id": "a", "label": "Control", "cells": 10}, {"id": "b", "label": "Knock-out", "cells": 12}]
     values = np.random.default_rng(0).random((2, 2, 41)).astype(np.float32)
-    where = [dict(id="G1", symbol="Abc1", chrom="chr1", start=0, end=2000, tss=1000, strand=1),
-             dict(id="G2", symbol="Abd2", chrom="chr1", start=5000, end=7000, tss=6000, strand=-1)]
+    where = [{"id": "G1", "symbol": "Abc1", "chrom": "chr1", "start": 0, "end": 2000, "tss": 1000, "strand": 1},
+             {"id": "G2", "symbol": "Abd2", "chrom": "chr1", "start": 5000, "end": 7000, "tss": 6000, "strand": -1}]
     path = stores.write(tmp_path / "model.zarr.zip", zip(where, values), n_windows=2, genome="tiny", groups=groups,
                         step=50, window=(-1000, 1000), unit="insertions per 100 cells per 100 bp")
     opened = AccessibilityStore(path)
