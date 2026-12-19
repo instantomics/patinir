@@ -486,6 +486,10 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const heads = P.map((p) => regs.filter((r) => Math.min(r.b, p.b) - Math.max(r.a, p.a) >= 0.6 * (r.b - r.a)));
   const headed = m.opens && !m.joined && heads.some((h) => h.length > 0);
   if (headed) height += 16;
+  // the genes again, cut to each view: close in, where a gene starts, where its exons end and
+  // where it starts and stops being read into protein
+  const cutY = m.opens && !m.joined && P.some((p) => m.genes.some((g) => g.b >= p.a && g.a <= p.b)) ? height : -1;
+  if (cutY >= 0) height += 46;
 
   type Plan = { t: Track; y: number; first: number; strips: number[]; sh: number; stacked: boolean };
   const plan: Plan[] = [];
@@ -854,6 +858,72 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       }
     }
     contextBox = { left: G, right: G + total, from: ca, to: cb, top: 0, bottom: fanY };
+  }
+  if (cutY >= 0) {
+    const yl = cutY + 22;  // the transcripts' line
+    T(0, cutY + 14, "Genes", f_small, INK3);
+    for (const p of P) {
+      const edge = p.x0 + p.cols;
+      const said: [number, number][][] = [[], []];  // where words already are, over the line and under it
+      /** a place's name over it, or under it when another name is in the way there */
+      const name = (x: number, words: string, colour: string, font: Font = f_words): void => {
+        const tw = pen.width(words, font);
+        const tx = Math.min(edge - tw, Math.max(p.x0, x - tw / 2));
+        if (x < p.x0 || x > edge) return;
+        const side = said.findIndex((taken) => !taken.some(([a, b]) => tx < b + 5 && tx + tw > a - 5));
+        if (side < 0) return;
+        said[side].push([tx, tx + tw]);
+        if (side === 0) {
+          T(tx, cutY, words, font, colour);
+          pen.line([[x, cutY + 12], [x, yl - 6]], colour, 1);
+        } else {
+          T(tx, yl + 12, words, font, colour);
+          pen.line([[x, yl + 6], [x, yl + 12]], colour, 1);
+        }
+      };
+      pen.clip(p.x0, cutY, p.cols, 46, () => {
+        for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
+          if (g.b < p.a || g.a > p.b) continue;
+          const colour = g.opened ? INK : INK3;
+          pen.line([[xp(p, Math.max(p.a, g.a)), yl], [xp(p, Math.min(p.b, g.b)), yl]], colour, 1);
+          const box = (r0: number, r1: number, tall: number): void => {
+            if (r1 < p.a || r0 > p.b) return;
+            const x0 = xp(p, Math.max(p.a, r0));
+            pen.rect(x0, yl - tall / 2, Math.max(1, xp(p, Math.min(p.b, r1)) - x0), tall, colour);
+          };
+          for (const [e0, e1] of g.exons) box(e0, e1, g.cds ? 5 : 9);
+          for (const [c0, c1] of g.cds ?? []) box(c0, c1, 11);
+        }
+      });
+      for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
+        if (g.b < p.a || g.a > p.b) continue;
+        const colour = g.opened ? INK : INK2;
+        const whose = g.opened ? "" : `${g.name} `;
+        // its start, with the way it is read
+        const tss = g.forward ? g.a : g.b;
+        const way = g.forward ? 1 : -1;
+        if (tss >= p.a && tss <= p.b) {
+          const x = xp(p, tss);
+          name(x, `${whose}TSS`, colour, { px: 9.5, bold: true });
+          pen.line([[x, yl - 9], [x + 8 * way, yl - 9]], colour, 1);
+          pen.polygon([[x + 12 * way, yl - 9], [x + 7 * way, yl - 12], [x + 7 * way, yl - 6]], colour);
+        }
+        if (g.cds?.length) {
+          const from = Math.min(...g.cds.map((c) => c[0]));
+          const to = Math.max(...g.cds.map((c) => c[1]));
+          name(xp(p, g.forward ? from : to), `${whose}coding starts`, colour);
+          name(xp(p, g.forward ? to : from), `${whose}coding ends`, colour);
+        }
+        // where an exon ends and the next begins, each once
+        const exons = [...g.exons].sort((u, w) => (g.forward ? u[0] - w[0] : w[0] - u[0]));
+        exons.forEach(([e0, e1], k) => {
+          const [first, last] = g.forward ? [e0, e1] : [e1, e0];
+          if (k > 0) name(xp(p, first), `${whose}exon ${k + 1}`, INK3);
+          if (k < exons.length - 1) name(xp(p, last), `${whose}exon ${k + 1} ends`, INK3);
+        });
+      }
+    }
+    rows.push({ track: "genes", what: "genes", top: cutY, bottom: cutY + 46 });
   }
 
   for (const item of plan) {
