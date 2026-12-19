@@ -10,8 +10,6 @@ under any path (``/datasets/{id}/viewer``) as long as the page's address ends in
 from __future__ import annotations
 
 import base64
-import threading
-from collections import OrderedDict
 from collections.abc import Callable
 from importlib import resources
 
@@ -19,38 +17,15 @@ import numpy as np
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from . import places
+from .places import _SITES, _per_base
 from .project import Project
 
-#: the longest stretch one request may ask motif sites and sequence for
-MOTIF_SPAN = 1_000_000
+#: the longest stretch one request may ask sequence for
 SEQUENCE_SPAN = 20_000
 GENE_SPAN = 12_000_000
 MEDIA = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".map": "application/json"}
-
-
-class _Sites:
-    """Motif sites already found, by stretch and motif: looking around one locus asks again and
-    again for the same ones."""
-
-    def __init__(self, size: int = 512):
-        self.kept: OrderedDict = OrderedDict()
-        self.size, self.lock = size, threading.Lock()
-
-    def get(self, key, make):
-        with self.lock:
-            if key in self.kept:
-                self.kept.move_to_end(key)
-                return self.kept[key]
-        value = make()
-        with self.lock:
-            self.kept[key] = value
-            while len(self.kept) > self.size:
-                self.kept.popitem(last=False)
-        return value
-
-
-_SITES = _Sites()
 
 
 def web_dir():
@@ -90,6 +65,24 @@ def describe(project: Project) -> dict:
     }
 
 
+def locus(project: Project, gene: str) -> dict:
+    """``places.locus``, answered as the web says a gene is not there."""
+    try:
+        return places.locus(project, gene)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+
+
+def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p: float = 1e-4, keep: bool = True) -> dict:
+    """``places.sites``, answered as the web says there is no sequence, or too long a stretch."""
+    try:
+        return places.sites(project, chrom, start, end, ids, p=p, keep=keep)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
 def search(project: Project, text: str, limit: int = 20) -> list[dict]:
     """Genes by the start of their name: first those a track has a window for."""
     found: dict[str, dict] = {}
@@ -105,36 +98,6 @@ def search(project: Project, text: str, limit: int = 20) -> list[dict]:
             found.setdefault(g["id"], {"id": g["id"], "name": g["name"], "chrom": chrom, "tracks": []})
     text = text.lower()
     return sorted(found.values(), key=lambda g: (not g["tracks"], not g["name"].lower().startswith(text), g["name"].lower()))[:limit]
-
-
-def locus(project: Project, gene: str) -> dict:
-    """Where a gene is and which tracks have a window for it. A gene has one zero point: its
-    start in the genome's genes (the canonical transcript's), whatever start each track's model
-    took, so the same number of bases from the start is the same place in every view. The
-    locus is the first track's window, counted from that start; without the genome's genes the
-    first track's own start is the zero point."""
-    with_window = []
-    for t in project.tracks:
-        if t.store is None:
-            continue
-        i = t.store.index(gene)
-        if i is not None:
-            with_window.append({"track": t.id, **t.store.region(i), "window": list(t.store.window)})
-    known = project.genome.genes.gene(gene) if project.genome.genes is not None else None
-    if with_window:
-        first = with_window[0]
-        tss, window = int(first["tss"]), list(first["window"])
-        same = known is not None and known["strand"] == first["strand"] and (
-            str(known["chrom"]).removeprefix("chr") == str(first["chrom"]).removeprefix("chr"))
-        if same and int(known["tss"]) != tss:
-            shift = (tss - int(known["tss"])) * int(first["strand"])
-            tss, window = int(known["tss"]), [window[0] + shift, window[1] + shift]
-        return {"gene": {"id": first["id"], "name": first["symbol"]}, "chrom": first["chrom"], "tss": tss,
-                "strand": first["strand"], "window": window, "tracks": with_window}
-    if known is None:
-        raise HTTPException(404, f"No gene {gene!r} here")
-    return {"gene": {"id": known["gene_id"], "name": known["name"]}, "chrom": known["chrom"], "tss": known["tss"],
-            "strand": known["strand"], "window": [-100_000, 100_000], "tracks": []}
 
 
 def _stretches(name: str, text: str) -> list:
@@ -210,6 +173,8 @@ def figure_model(project: Project, gene: str, *, bins: int = 1000, pad: float = 
 
     try:
         return model(project, gene, **_said(project, **said), bins=max(200, min(6000, bins)), pad=max(0.0, min(2.0, pad)))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
 
@@ -258,12 +223,6 @@ def changes(project: Project, track: str, group: str, reference: str, fold: floa
     return _SITES.get(key, lambda: t.store.changes(group, reference, fold=fold, limit=limit))
 
 
-def _per_base(project: Project, chrom: str, start: int, end: int):
-    from .twobit import alias
-
-    return next((b for b in project.per_base if alias(chrom, {b.chrom}) == b.chrom and b.end > start and b.start < end), None)
-
-
 def bases(project: Project, chrom: str, start: int, end: int) -> dict:
     """The values per base of a short piece: a row a track, float32 as base64, and what a tall
     letter stands for (``strongest``)."""
@@ -288,34 +247,6 @@ def bases_overview(project: Project, chrom: str, start: int, end: int, bins: int
     edges = np.linspace(0, len(values), bins + 1).astype(int)
     most = np.maximum.reduceat(values, np.minimum(edges[:-1], len(values) - 1)) if len(values) else np.zeros(bins)
     return {"bins": bins, "values": _b64(np.clip(most / b.strongest * 255, 0, 255), "u1")}
-
-
-def sites(project: Project, chrom: str, start: int, end: int, ids: list[str], p: float = 1e-4, keep: bool = True) -> dict:
-    """Motif sites in a stretch, per motif: starts (genome positions), strands and scores (bits)."""
-    from .motifs import scan
-
-    genome = project.genome
-    if genome.sequence is None:
-        raise HTTPException(404, "This genome has no sequence here, so no motif sites")
-    if end - start > MOTIF_SPAN:
-        raise HTTPException(400, f"At most {MOTIF_SPAN:,} bp at a time")
-    codes = None
-    out = {}
-    for ident in ids:
-        motif = genome.motif(ident)
-        if motif is None:
-            continue
-
-        def make(motif=motif):
-            nonlocal codes
-            if codes is None:
-                codes = genome.sequence.codes(chrom, start, end)
-            at, strands, scores = scan(codes, motif, p=p, background=genome.background)
-            return {"name": motif.name, "width": motif.width, "starts": (at + start).tolist(),
-                    "strands": strands.tolist(), "scores": np.round(scores, 2).tolist()}
-
-        out[motif.id] = _SITES.get((str(genome.sequence.path), chrom, start, end, motif.id, p), make) if keep else make()
-    return out
 
 
 def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | None = None) -> APIRouter:

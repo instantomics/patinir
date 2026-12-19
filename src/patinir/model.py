@@ -45,7 +45,7 @@ def _stretch(value, tss: int, strand: int) -> tuple[float, float]:
 
 def figure_how(project: Project, gene: str, said: dict) -> dict:
     """A figure as a view's file says it (``Project.figures``), as ``draw`` takes it."""
-    from .server import locus as locus_of
+    from .places import locus as locus_of
 
     where = locus_of(project, gene)
     tss, strand = int(where["tss"]), int(where["strand"])
@@ -93,7 +93,7 @@ def open_stretches(project: Project, gene: str) -> list[tuple[float, float]]:
     """The stretches of a gene's window where some group of some track is open, and the gene's
     start: what *open stretches only* shows, side by side. A place is open when its most open group
     reaches a fifth of the track's top there (0.6 at least); stretches nearer than 1 kb are one."""
-    from .server import locus as locus_of
+    from .places import locus as locus_of
     from .store import sample_positions
 
     where = locus_of(project, gene)
@@ -135,9 +135,9 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     ``pad``: how much of each stretch's width is read beyond its ends, so a move shows at once.
     ``motifs`` (names or ids): their sites as a row each over the views, and as logos on the bases.
     ``open``: the views are the gene's open stretches, laid end to end (``joined``), each read whole."""
-    from .server import _per_base
-    from .server import locus as locus_of
-    from .server import sites as sites_of
+    from .places import _per_base
+    from .places import locus as locus_of
+    from .places import sites as sites_of
 
     if figure is not None:
         said = figure if isinstance(figure, dict) else project.figures.get(figure)

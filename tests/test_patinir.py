@@ -171,6 +171,12 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
 
     vector = svg(view.project(), "Abc1", figure="two")[0]
     assert vector.startswith("<svg ") and "@font-face" in vector and "data:image/png;base64," in vector
+    # a picture needs no web server: a script's environment has the picture's packages only
+    import subprocess
+    import sys
+
+    alone = "import sys, patinir.picture, patinir.model, patinir.places; assert 'fastapi' not in sys.modules"
+    assert subprocess.run([sys.executable, "-c", alone], check=False).returncode == 0
     saved = view.save("Abc1 variants", tmp_path)
     assert saved.name == "abc1-variants.chromatin.yaml" and (tmp_path / "abc1-variants.accessibility.zarr.zip").is_file()
     again = Project.from_file(saved)  # what the viewer opens: the track with its store, the mark
