@@ -218,9 +218,19 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                 continue
             x0 = xp(p, max(p["a"], r0))
             x1 = max(xp(p, min(p["b"], r1)), x0 + 2 * S)
-            tw = measure.textlength(bx["label"], font=f_words) if bx["label"] else 0
-            # its words on its right when the panel has room there, else on its left
+            words = bx["label"]
+            tw = measure.textlength(words, font=f_words) if words else 0
+            # its words on its right when the panel has room there, else on its left; in a panel
+            # too narrow for them on either side they are cut short, never drawn past its edge
             on_left = bool(tw) and x1 + 4 * S + tw > edge
+            room = (x0 - p["x0"] if on_left else edge - x1) - 4 * S
+            if tw > room and tw:
+                on_left = x0 - p["x0"] > edge - x1
+                room = (x0 - p["x0"] if on_left else edge - x1) - 4 * S
+                while len(words) > 1 and measure.textlength(words + "…", font=f_words) > room:
+                    words = words[:-1].rstrip()
+                words = words + "…" if len(words) > 1 else ""
+                tw = measure.textlength(words, font=f_words) if words else 0
             left = x0 - (tw + 4 * S if on_left else 0)
             right = x1 + (tw + 4 * S if tw and not on_left else 0)
             lane = next((i for i, e in enumerate(ends) if e + 4 * S <= left), None)
@@ -230,7 +240,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                     ends.append(0)
             ends[lane] = right
             shade = 1.0 if bx["score"] is None or hi_s <= lo_s else (bx["score"] - lo_s) / (hi_s - lo_s)
-            placed.append((x0, x1, lane, bx["label"], shade, on_left, tw))
+            placed.append((x0, x1, lane, words, shade, on_left, tw))
         return placed, max(1, len(ends)) * 13 * S + 2 * S
 
     # genes over the context (the view itself without one), in lanes, each with room for its name
