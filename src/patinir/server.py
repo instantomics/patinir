@@ -70,6 +70,8 @@ def describe(project: Project) -> dict:
                          reference=t.reference or s.groups[0]["id"], source=s.about.get("source", {}),
                          chromosomes=s.chromosomes, axis=s.axis, draw=t.draw, full_at=t.full_at,
                          high=s.about.get("high"))
+        elif t.boxes is not None:
+            about.update(kind="boxes", count=len(t.boxes))
         tracks.append(about)
     start = dict(project.start)
     if "gene" not in start:  # a first gene to open on: the first one a track has
@@ -279,6 +281,13 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
     def get_changes(track: str, group: str, reference: str = "mean", fold: float = 1.5, limit: int = 100,
                     project: Project = ProjectDep) -> list[dict]:
         return changes(project, track, group, reference, max(1.05, fold), max(1, min(limit, 1000)))
+
+    @router.get("/api/tracks/{track}/boxes")
+    def get_boxes(track: str, chrom: str, project: Project = ProjectDep) -> list[dict]:
+        t = project.track(track)
+        if t is None or t.boxes is None:
+            raise HTTPException(404, f"No track of boxes {track!r}")
+        return t.boxes.on(chrom)
 
     @router.get("/api/genes")
     def get_genes(chrom: str, start: int, end: int, every: bool = False, project: Project = ProjectDep) -> list[dict]:

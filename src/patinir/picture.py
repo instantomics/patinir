@@ -183,6 +183,32 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
         else:
             height += n * (TH + 7 * S)
         plan.append(item)
+    # tracks of boxes: each box in the first of three lanes with room for it
+    box_plan = []
+    for t in project.tracks:
+        if t.boxes is None:
+            continue
+        found = t.boxes.on(chrom)
+        scores = [bx["score"] for bx in found if bx["score"] is not None]
+        lo_s, hi_s = (min(scores), max(scores)) if scores else (0.0, 0.0)
+        placed, ends = [], []
+        for bx in sorted(found, key=lambda bx: min((bx["start"] - tss) * strand, (bx["end"] - tss) * strand)):
+            r0, r1 = sorted(((bx["start"] - tss) * strand, (bx["end"] - tss) * strand))
+            if r1 < a or r0 > b:
+                continue
+            x0 = x_at(max(a, r0))
+            x1 = max(x_at(min(b, r1)), x0 + 2 * S)
+            lane = next((i for i, e in enumerate(ends) if e + 3 * S <= x0), None)
+            if lane is None:
+                lane = len(ends) if len(ends) < 3 else 2
+                if lane == len(ends):
+                    ends.append(0)
+            ends[lane] = x1
+            shade = 1.0 if bx["score"] is None or hi_s <= lo_s else (bx["score"] - lo_s) / (hi_s - lo_s)
+            placed.append((x0, x1, lane, bx["label"], shade))
+        box_lanes = max(1, len(ends))
+        box_plan.append({"t": t, "y": height, "lanes": box_lanes, "placed": placed})
+        height += box_lanes * 13 * S + 8 * S
     height += 8 * S
     marks = []
     for m in project.annotations if annotations is None else annotations:
@@ -381,6 +407,19 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
             label_lines(y + 3 * S, [(g["label"], f_label, INK), (count, f_small, INK3),
                                     ("" if is_ref else f"vs {against}", f_small, INK3)], y + TH - 8 * S)
             y += TH + 7 * S
+
+    for item in box_plan:
+        t, y, box_lanes = item["t"], item["y"], item["lanes"]
+        pen.rectangle([G, y, W - S, y + box_lanes * 13 * S + 2 * S], fill=WELL)
+        f_box = _font(9.5 * S)
+        for i, (x0, x1, lane, label, shade) in enumerate(item["placed"]):
+            top = y + 2 * S + lane * 13 * S
+            pen.rectangle([x0, top, x1, top + 10 * S], fill=(*INK, int(255 * (0.35 + 0.5 * shade))))
+            nxt = next((q[0] for q in item["placed"][i + 1:] if q[2] == lane), W - S)
+            if label and x1 + 4 * S + pen.textlength(label, font=f_box) < nxt - 3 * S:
+                pen.text((x1 + 4 * S, top - S), label, font=f_box, fill=INK2)
+        label_lines(y, [(t.label, f_label, INK)], y + box_lanes * 13 * S)
+        layout_rows.append({"track": t.id, "what": "boxes", "top": y, "bottom": y + box_lanes * 13 * S + 2 * S})
 
     # marked stretches: a light band over every track, its words above the first
     if marks and layout_rows:

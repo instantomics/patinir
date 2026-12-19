@@ -25,6 +25,7 @@ view = patinir.View("Wnt2", chrom="chr6", tss=18030584, strand=-1, genome="GRCm3
 view.add_track("Accessibility", values, groups=["Reference", "GATA swap"], start=17930579,
                changes=["", "17942483-17942484 TC>CT"], draw="rows", full_at=8)
 view.add_track("Measured", store="lsec.zarr.zip", compare="CTL")   # a store that exists
+view.add_boxes("Peaks", [("chr6", 17991550, 17991970, "intron peak")])   # stretches, as boxes
 view.mark("chr6", 17991550, 17991970, "intron stretch")
 view.remove("Measured")
 

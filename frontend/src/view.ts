@@ -68,6 +68,8 @@ export interface Scene {
   full: Record<string, number>;
   /** marked stretches of the axis, each with a few words */
   marks?: { a: number; b: number; label: string }[];
+  /** tracks of boxes: stretches of the axis with a few words each (peaks, elements) */
+  boxes?: { id: string; label: string; items: { a: number; b: number; label: string; shade: number }[] }[];
   mode: "whole" | "open";
   v0: number;
   v1: number;
@@ -94,6 +96,8 @@ export interface Layout {
   segs: Seg[];
   /** the thin bands: which group of which track lies between which heights */
   strips: { track: string; gi: number; y0: number; y1: number }[];
+  /** the tracks of boxes: where each box is drawn */
+  boxes: { id: string; label: string; y0: number; y1: number; placed: { x0: number; x1: number; y: number; label: string }[] }[];
   W: number;
   tx0: number;
   tx1: number;
@@ -372,6 +376,26 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     });
     y += 2;
   }
+  // tracks of boxes: each box in the first of three lanes with room for it
+  const BH = 13;
+  const boxRows = (scene.boxes ?? []).map((bx) => {
+    const placed: { x0: number; x1: number; lane: number; label: string; shade: number }[] = [];
+    const ends: number[] = [];
+    for (const s of segs)
+      for (const it of bx.items) {
+        if (it.b < s.a || it.a > s.b) continue;
+        const x0 = X(s, Math.max(s.a, it.a));
+        const x1 = Math.max(X(s, Math.min(s.b, it.b)), x0 + 2);
+        let lane = ends.findIndex((e) => e + 3 <= x0);
+        if (lane < 0) lane = ends.length < 3 ? ends.length : 2;
+        ends[lane] = x1;
+        placed.push({ x0, x1, lane, label: it.label, shade: it.shade });
+      }
+    const lanes = Math.max(1, ends.length);
+    const row = { bx, y, lanes, placed };
+    y += lanes * BH + 8;
+    return row;
+  });
   // the motifs' button: beside their first row; a line of its own only without one
   const cfgRow = !scene.motifs.length || narrow;
   const cfgY = cfgRow ? y : y - 5;
@@ -841,6 +865,34 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     }
   }
 
+  // tracks of boxes: a darker box for a higher score, its words beside it where there is room
+  for (const row of boxRows) {
+    for (const s of segs) {
+      ctx.fillStyle = C.well;
+      ctx.fillRect(s.x0, row.y, s.x1 - s.x0, row.lanes * BH + 2);
+    }
+    ctx.fillStyle = C.ink;
+    for (const p of row.placed) {
+      ctx.globalAlpha = 0.35 + 0.5 * p.shade;
+      ctx.fillRect(p.x0, row.y + 2 + p.lane * BH, p.x1 - p.x0, BH - 3);
+    }
+    ctx.globalAlpha = 1;
+    ctx.font = F(400, 10);
+    ctx.fillStyle = C.ink2;
+    row.placed.forEach((p, i) => {
+      if (!p.label) return;
+      const next = row.placed.slice(i + 1).find((q) => q.lane === p.lane);
+      if (p.x1 + 4 + ctx.measureText(p.label).width < (next ? next.x0 - 3 : tx1)) ctx.fillText(p.label, p.x1 + 4, row.y + p.lane * BH + BH - 2);
+    });
+    if (narrow) halo(row.bx.label, tx0 + 6, row.y + 11, F(500, 11), C.ink);
+    else {
+      ctx.font = F(500, 12.5);
+      ctx.fillStyle = C.ink;
+      // its name, on as many lines as the track has lanes
+      wrap(ctx, row.bx.label, G - 14, F(500, 12.5)).slice(0, row.lanes).forEach((line, i) => ctx.fillText(line, 0, row.y + 12 + i * BH));
+    }
+  }
+
   // motif sites: a row a motif, a stronger match darker
   for (const { m, y: my, h } of motifRows) {
     for (const s of segs) {
@@ -957,5 +1009,9 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  return { segs, strips: strips.map((st) => ({ track: st.t.info.id, gi: st.gi, y0: st.y, y1: st.y + SH + SG })), W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };
+  const boxesAt = boxRows.map((r) => ({
+    id: r.bx.id, label: r.bx.label, y0: r.y, y1: r.y + r.lanes * BH + 2,
+    placed: r.placed.map((p) => ({ x0: p.x0, x1: p.x1, y: r.y + 2 + p.lane * BH, label: p.label })),
+  }));
+  return { segs, boxes: boxesAt, strips: strips.map((st) => ({ track: st.t.info.id, gi: st.gi, y0: st.y, y1: st.y + SH + SG })), W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };
 }

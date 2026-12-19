@@ -115,6 +115,52 @@ class PerBase:
         return out
 
 
+class Boxes:
+    """Stretches of the genome with a few words each (peaks, elements, anything with a start
+    and an end): what a track of the kind ``boxes`` draws. Kept in memory, by chromosome."""
+
+    def __init__(self, rows: list[tuple]):
+        """``rows``: (chrom, start, end, label, score) with ``start`` 0-based and ``end`` not
+        included (BED's way); label and score may be "" and None."""
+        self.by_chrom: dict[str, list[dict]] = {}
+        for chrom, start, end, label, score in rows:
+            self.by_chrom.setdefault(str(chrom), []).append(
+                {"start": int(start), "end": int(end), "label": str(label or ""), "score": score})
+        for found in self.by_chrom.values():
+            found.sort(key=lambda b: b["start"])
+
+    def __len__(self) -> int:
+        return sum(len(v) for v in self.by_chrom.values())
+
+    @classmethod
+    def from_bed(cls, text_or_path: str | Path) -> Boxes:
+        """A BED file, or its text: chrom, start, end, and if there, name and score."""
+        text = str(text_or_path)
+        if "\n" not in text and "\t" not in text and Path(text).is_file():
+            text = Path(text).read_text(encoding="utf-8")
+        rows = []
+        for line in text.splitlines():
+            c = line.rstrip("\r").split("\t")
+            if len(c) < 3 or line.startswith(("#", "track", "browser")):
+                continue
+            try:
+                score = float(c[4]) if len(c) > 4 and c[4] not in ("", ".") else None
+                rows.append((c[0], int(c[1]), int(c[2]), c[3] if len(c) > 3 and c[3] != "." else "", score))
+            except ValueError:
+                continue
+        return cls(rows)
+
+    def bed(self) -> str:
+        return "".join(
+            f"{chrom}\t{b['start']}\t{b['end']}\t{b['label'] or '.'}\t{'.' if b['score'] is None else b['score']}\n"
+            for chrom, found in self.by_chrom.items() for b in found)
+
+    def on(self, chrom: str) -> list[dict]:
+        """The boxes of a chromosome (named with or without ``chr``), in order."""
+        bare = str(chrom).removeprefix("chr")
+        return next((v for k, v in self.by_chrom.items() if k.removeprefix("chr") == bare), [])
+
+
 @dataclass
 class Track:
     """One track. ``kind`` ``accessibility``: a model's accessibility per group (``store``),
@@ -130,6 +176,8 @@ class Track:
     reference: str | None = None
     draw: str | None = None
     full_at: float | None = None
+    #: of the kind ``boxes``: stretches with a few words, drawn as boxes
+    boxes: Boxes | None = None
 
 
 @dataclass
@@ -191,6 +239,10 @@ class Project:
         spec = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         tracks = []
         for i, t in enumerate(spec.get("tracks") or []):
+            if t.get("boxes") and not str(t["boxes"]).startswith("dat_"):
+                tracks.append(Track(f"track{i + 1}", t.get("label") or Path(t["boxes"]).stem, kind="boxes",
+                                    boxes=Boxes.from_bed(path.parent / t["boxes"])))
+                continue
             if not t.get("store"):
                 continue
             store = AccessibilityStore(path.parent / t["store"])

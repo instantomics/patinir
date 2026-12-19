@@ -513,6 +513,23 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     scene.extent = [Math.min(ends[0], ends[1], found.window[0]), Math.max(ends[0], ends[1], found.window[1])];
     scene.tracks = project.tracks.filter((t) => t.groups?.length && (t.chromosomes?.[found.chrom] || found.tracks.some((r) => r.track === t.id)))
       .map((info) => ({ info, field: null, own: null, marks: marksOf(info, found.chrom) }));
+    // tracks of boxes: this chromosome's, counted from this gene's start
+    scene.boxes = [];
+    for (const t of project.tracks.filter((x) => x.kind === "boxes"))
+      get<{ start: number; end: number; label: string; score: number | null }[]>(`tracks/${encodeURIComponent(t.id)}/boxes`, { chrom: found.chrom }).then((all) => {
+        if (locus !== here) return;
+        const scores = all.map((b) => b.score).filter((v): v is number => v != null);
+        const lo = Math.min(...scores);
+        const hi = Math.max(...scores);
+        const items = all.map((b) => {
+          const [a, c] = toAxis(b.start, b.end);
+          return { a, b: c, label: b.label, shade: b.score == null || !(hi > lo) ? 1 : (b.score - lo) / (hi - lo) };
+        }).sort((p, q) => p.a - q.a);
+        const order = project.tracks.map((x) => x.id);
+        scene.boxes = [...(scene.boxes ?? []).filter((b) => b.id !== t.id), { id: t.id, label: t.label, items }]
+          .sort((p, q) => order.indexOf(p.id) - order.indexOf(q.id));
+        request();
+      }, () => undefined);
     // the stretches marked on this chromosome, counted from this gene's start
     scene.marks = (project.annotations ?? [])
       .filter((m) => m.chrom.replace(/^chr/, "") === found.chrom.replace(/^chr/, ""))
@@ -1014,6 +1031,10 @@ function showTip(x: number, y: number): void {
       `<text x="6" y="46" font-size="10" fill="currentColor" opacity=".6">${esc(axis.low)}</text><text x="144" y="46" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">${esc(axis.high)}</text></svg>`;
   }
   const reach = Math.max(8, 3 * perPixel);
+  for (const row of layout.boxes) {
+    const under = row.placed.filter((p) => y >= p.y - 2 && y <= p.y + 12 && x >= p.x0 - 2 && x <= p.x1 + 2);
+    if (under.length) html += `<div class="sites">${esc(row.label)}: ${esc(under.map((p) => p.label || "a stretch").join(", "))}</div>`;
+  }
   const near = scene.motifs.filter((m) => m.at.some((q) => q <= pos + reach && q + m.width >= pos - reach)).map((m) => m.name);
   if (near.length) html += `<div class="sites">Sites here: ${esc(near.join(", "))}</div>`;
   tip.innerHTML = html;
