@@ -664,9 +664,13 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       : (t.info.groups.find((x) => x.id === refId)?.label ?? "");
     if (narrow) halo(isRef ? g.label : `${g.label} vs ${against}`, tx0 + 6, row.y + 14, F(500, 11), C.ink);
     else {
+      // its name, then what is said of it, then what it is compared with: as far as the row
+      // has room, so a long name never runs into the next row's
       let ly = row.y + 16;
+      const last = row.y + TH + 3;
       ctx.fillStyle = C.ink;
       for (const line of wrap(ctx, g.label, G - 14, F(500, 12.5))) {
+        if (ly > last) break;
         ctx.font = F(500, 12.5);
         ctx.fillText(line, 0, ly);
         ly += 15;
@@ -674,6 +678,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       ctx.fillStyle = C.ink3;
       for (const line of [count, isRef ? "" : `vs ${against}`].filter(Boolean)) {
         for (const part of wrap(ctx, line, G - 14, F(400, 11))) {
+          if (ly > last) break;
           ctx.font = F(400, 11);
           ctx.fillText(part, 0, ly);
           ly += 13;
