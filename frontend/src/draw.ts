@@ -488,7 +488,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   // (and what it is, where there is room): the same name in every figure
   const headed = m.opens && !m.joined && P.some((p) => regs.some((r) => r.b >= p.a && r.a <= p.b));
   // the genes again, cut to each view, on the view's own ruler: close in, where a gene starts,
-  // where its exons end and where it starts and stops being read into protein, named among the
+  // which exon each is and where it starts and stops being read into protein, named among the
   // ruler's distances (a name takes the place of a distance it would run into). A name goes
   // under the line when another name is in the way over it.
   type Named = { x: number; tx: number; words: string; colour: string; font: Font; side: number };
@@ -518,12 +518,11 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
         name(g.forward ? from : to, `${whose}AUG`, colour);
         name(g.forward ? to : from, `${whose}stop`, colour);
       }
-      // where an exon ends and the next begins, each once
+      // which exon each is, over the part of it this view shows
       const exons = [...g.exons].sort((u, w) => (g.forward ? u[0] - w[0] : w[0] - u[0]));
       exons.forEach(([e0, e1], k) => {
-        const [first, last] = g.forward ? [e0, e1] : [e1, e0];
-        if (k > 0) name(first, `${whose}exon ${k + 1}`, INK3);
-        if (k < exons.length - 1) name(last, `${whose}exon ${k + 1} ends`, INK3);
+        if (e1 < p.a || e0 > p.b) return;
+        name((Math.max(p.a, e0) + Math.min(p.b, e1)) / 2, `${whose}exon ${k + 1}`, INK3);
       });
     }
     return out;
