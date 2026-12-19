@@ -322,7 +322,29 @@ function paint(): void {
   const top = 22;
   const imp = ready?.imp ?? null;
   const IH = 38;
-  const H = top + 26 + (imp ? 18 + imp.tracks.length * IH : 0) + Math.max(1, rows.length) * RH + 4;
+  // the bases some variant of the sequence changes here, as they read on this strand: per shown
+  // base, what it becomes and in which sequences
+  const COMP: Record<string, string> = { A: "T", C: "G", G: "C", T: "A" };
+  const changed = new Map<number, Map<string, Set<string>>>();
+  const variantIds = new Set<string>();
+  for (const t of scene.tracks)
+    for (const vr of t.info.source?.variants ?? []) {
+      if (vr.chrom && vr.chrom !== locus.chrom) continue;
+      variantIds.add(vr.id);
+      const label = t.info.groups.find((g) => g.id === vr.id)?.label ?? vr.id;
+      for (const [pos, , alt] of vr.edits) {
+        const i = onAxis(pos) - r0;
+        if (i < 0 || i >= n) continue;
+        const letter = locus.strand === 1 ? alt : (COMP[alt] ?? alt);
+        if (!changed.has(i)) changed.set(i, new Map());
+        const at = changed.get(i)!;
+        if (!at.has(letter)) at.set(letter, new Set());
+        at.get(letter)!.add(label);
+      }
+    }
+  const changedRows = Math.max(0, ...[...changed.values()].map((m) => m.size));
+  const CH = changedRows ? changedRows * 20 + 16 : 0;
+  const H = top + 26 + CH + (imp ? 18 + imp.tracks.length * IH : 0) + Math.max(1, rows.length) * RH + 4;
   const dpr = window.devicePixelRatio || 1;
   c.width = Math.round(W * dpr);
   c.height = Math.round(H * dpr);
@@ -374,6 +396,34 @@ function paint(): void {
   }
   x.textAlign = "left";
   let y = top + 26;
+  if (changedRows) {
+    const names = new Set<string>();
+    x.textAlign = "center";
+    x.font = `600 ${Math.min(13, cw * 1.3)}px ${mono}`;
+    for (const [i, letters] of changed) {
+      let k = 0;
+      for (const [letter, who] of letters) {
+        for (const name of who) names.add(name);
+        const bx = G + i * cw;
+        x.fillStyle = BASE[letter] ?? v("--ink-3");
+        x.globalAlpha = 0.38;
+        x.fillRect(bx, y + k * 20, cw - 1, 18);
+        x.globalAlpha = 1;
+        x.fillStyle = v("--ink");
+        x.fillText(letter, bx + cw / 2 - 0.5, y + k * 20 + 13.5);
+        k++;
+      }
+    }
+    x.textAlign = "left";
+    x.font = `400 11px ${sans}`;
+    x.fillStyle = v("--ink-2");
+    if (!narrow) x.fillText("Changed to", 0, y + 13);
+    const list = [...names];
+    const shown = list.slice(0, 3).join(", ") + (list.length > 3 ? ` and ${list.length - 3} more` : "");
+    x.fillStyle = v("--ink-3");
+    x.fillText(`in ${list.length} of ${variantIds.size} sequences: ${shown}`, G + 2, y + changedRows * 20 + 10);
+    y += CH;
+  }
   if (imp) {
     // how much each base counts: its letter as tall as that, upside down under the line when it
     // counts against; the tallest letter of the piece fills the row, unless the piece counts for little
