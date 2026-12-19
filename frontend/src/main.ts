@@ -25,6 +25,10 @@ const note = $("note");
 const MINSPAN = 500;
 /** The open stretches are drawn at one scale, however many there are: this many bases a pixel. */
 const OPEN_SCALE = 10;
+/** Stretches the page was asked to show side by side (`stretches=a,b;c,d`, as a picture's several
+ *  views): they take the place of the open stretches until another way to show is chosen. */
+let picked: [number, number][] | null = null;
+let pickedGene = "";
 const GENES_BELOW = 3_000_000;
 const MOTIFS_BELOW = 400_000;
 const SHOWN_BIOTYPES = new Set(["protein_coding", "lncRNA"]);
@@ -55,7 +59,8 @@ function remember(): void {
   const p = new URLSearchParams();
   p.set("gene", locus.gene.name);
   if (scene.v0 !== scene.window[0] || scene.v1 !== scene.window[1]) p.set("view", `${Math.round(scene.v0)},${Math.round(scene.v1)}`);
-  if (scene.mode === "open") p.set("mode", "open");
+  if (picked) p.set("stretches", picked.map((r) => `${Math.round(r[0])},${Math.round(r[1])}`).join(";"));
+  else if (scene.mode === "open") p.set("mode", "open");
   const refs = project.tracks.filter((t) => scene.ref[t.id] && scene.ref[t.id] !== t.reference).map((t) => `${t.id}:${scene.ref[t.id]}`);
   if (refs.length) p.set("ref", refs.join(";"));
   const drawn = project.tracks.filter((t) => scene.draw[t.id] && scene.draw[t.id] !== drawOf(t)).map((t) => `${t.id}:${scene.draw[t.id]}`);
@@ -542,8 +547,14 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     scene.piece = null;
     piece = null;
     wanted_ = "";
-    scene.windows = [found.window];
-    [scene.u0, scene.u1] = openStart();
+    if (picked && pickedGene && pickedGene !== found.gene.name) picked = null;
+    if (picked) {
+      pickedGene = found.gene.name;
+      picked = picked.map(([a, b]) => [Math.max(found.window[0], a), Math.min(found.window[1], b)] as [number, number]).filter(([a, b]) => b - a >= 20);
+      if (!picked.length) picked = null;
+    }
+    scene.windows = picked ?? [found.window];
+    [scene.u0, scene.u1] = picked ? [0, total()] : openStart();
     held = { genes: [0, 0], motifs: [0, 0], ids: "", imp: [0, 0] };
     scene.importance = null;
     const at = spot ? ([onAxis(spot[0]), onAxis(spot[1])].sort((a, b) => a - b) as [number, number]) : view;
@@ -560,8 +571,10 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
       read(t.info, found.window[0], found.window[1], Math.min(40000, Math.max(4000, Math.ceil((found.window[1] - found.window[0]) / (t.info.step || 50)) + 1))).then((f) => {
         if (locus !== here) return;
         t.own = f;
-        scene.windows = openWindows(scene);
-        [scene.u0, scene.u1] = openStart();
+        if (!picked) {
+          scene.windows = openWindows(scene);
+          [scene.u0, scene.u1] = openStart();
+        }
         words();
         request();
       }, () => undefined);
@@ -640,17 +653,18 @@ function words(): void {
     $("hint").textContent = "Scroll over the tracks to zoom, drag to move along the chromosome, double-click to zoom in. Click a place and its DNA opens out below, with the motif sites on it.";
   } else {
     const all = total();
+    const kind = picked ? "chosen" : "open";
     $("readout").textContent = width < all - 1
-      ? `${scene.windows.length} open stretches · ${length(width)} of their ${length(all)}`
-      : `${scene.windows.length} open stretches · ${(all / 1000).toFixed(1)} of ${Math.round((scene.window[1] - scene.window[0]) / 1000)} kb`;
-    $("hint").textContent = "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Zoom and move here as on the chromosome; click a place and its DNA opens out below.";
+      ? `${scene.windows.length} ${kind} stretches · ${length(width)} of their ${length(all)}`
+      : `${scene.windows.length} ${kind} stretches · ${(all / 1000).toFixed(1)} of ${Math.round((scene.window[1] - scene.window[0]) / 1000)} kb`;
+    $("hint").textContent = picked ? "The stretches this view was opened on, side by side; the bands over the genes show where each lies. Zoom and move here as on the chromosome; click a place and its DNA opens out below." : "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Zoom and move here as on the chromosome; click a place and its DNA opens out below.";
   }
   const open_ = scene.mode === "open";
   $<HTMLButtonElement>("zin").disabled = width <= MINSPAN;
   $<HTMLButtonElement>("zout").disabled = width >= (open_ ? reach() : scene.extent[1] - scene.extent[0]) - 1;
   $<HTMLButtonElement>("zall").disabled = open_ ? width >= reach() - 1 : scene.v0 === scene.window[0] && scene.v1 === scene.window[1];
   $("zall").textContent = open_ ? "All stretches" : "The gene";
-  for (const el of Array.from($("mode").children) as HTMLElement[]) el.setAttribute("aria-pressed", String(el.dataset.mode === scene.mode));
+  for (const el of Array.from($("mode").children) as HTMLElement[]) el.setAttribute("aria-pressed", String(!picked && el.dataset.mode === scene.mode));
   cv.classList.toggle("pick", scene.mode === "open");
   remember();
 }
@@ -667,6 +681,7 @@ function span(): number {
 }
 /** The most the stretches view shows: all of them, or what fits at the fixed scale when they are fewer. */
 function reach(): number {
+  if (picked) return total();
   return Math.max(total(), span());
 }
 /** The stretches as they first show, at the fixed scale: from the left when they all fit (the rest
@@ -1223,6 +1238,11 @@ document.addEventListener("pointerdown", (e) => {
 for (const el of Array.from($("mode").children) as HTMLElement[])
   el.onclick = () => {
     scene.mode = el.dataset.mode as Scene["mode"];
+    if (picked) {
+      picked = null;
+      scene.windows = openWindows(scene);
+      [scene.u0, scene.u1] = openStart();
+    }
     scene.hover = null;
     tip.hidden = true;
     words();
@@ -1296,6 +1316,12 @@ async function start(): Promise<void> {
 
   const gene = want.get("gene") ?? project.start.gene ?? store.get<string[]>("recent", [])[0];
   const view = want.get("view")?.split(",").map(Number);
+  const asked = (want.get("stretches") ?? "").split(";").map((r) => r.split(",").map(Number))
+    .filter((r) => r.length === 2 && r.every(Number.isFinite) && r[1] > r[0]) as [number, number][];
+  if (asked.length) {
+    picked = asked.sort((p, q) => p[0] - q[0]).slice(0, 6);
+    scene.mode = "open";
+  }
   if (gene) await open(gene, view && view.length === 2 && view.every(Number.isFinite) ? [view[0], view[1]] : undefined);
   else {
     note.hidden = false;

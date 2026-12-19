@@ -376,21 +376,28 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     });
     y += 2;
   }
-  // tracks of boxes: each box in the first of three lanes with room for it
+  // tracks of boxes: each box in the first of four lanes with room for it and its words (on
+  // its right; on its left where the stretch ends)
   const BH = 13;
   const boxRows = (scene.boxes ?? []).map((bx) => {
-    const placed: { x0: number; x1: number; lane: number; label: string; shade: number }[] = [];
+    const placed: { x0: number; x1: number; lane: number; label: string; shade: number; tw: number; onLeft: boolean }[] = [];
     const ends: number[] = [];
-    for (const s of segs)
-      for (const it of bx.items) {
-        if (it.b < s.a || it.a > s.b) continue;
+    ctx.font = F(400, 10);
+    for (const s of segs) {
+      const here = bx.items.filter((it) => it.b >= s.a && it.a <= s.b).sort((p, q) => X(s, p.a) - X(s, q.a));
+      for (const it of here) {
         const x0 = X(s, Math.max(s.a, it.a));
         const x1 = Math.max(X(s, Math.min(s.b, it.b)), x0 + 2);
-        let lane = ends.findIndex((e) => e + 3 <= x0);
-        if (lane < 0) lane = ends.length < 3 ? ends.length : 2;
-        ends[lane] = x1;
-        placed.push({ x0, x1, lane, label: it.label, shade: it.shade });
+        const tw = it.label ? ctx.measureText(it.label).width : 0;
+        const onLeft = tw > 0 && x1 + 4 + tw > s.x1;
+        const left = x0 - (onLeft ? tw + 4 : 0);
+        const right = x1 + (tw && !onLeft ? tw + 4 : 0);
+        let lane = ends.findIndex((e) => e + 4 <= left);
+        if (lane < 0) lane = ends.length < 4 ? ends.length : ends.indexOf(Math.min(...ends));
+        ends[lane] = right;
+        placed.push({ x0, x1, lane, label: it.label, shade: it.shade, tw, onLeft });
       }
+    }
     const lanes = Math.max(1, ends.length);
     const row = { bx, y, lanes, placed };
     y += lanes * BH + 8;
@@ -879,11 +886,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.globalAlpha = 1;
     ctx.font = F(400, 10);
     ctx.fillStyle = C.ink2;
-    row.placed.forEach((p, i) => {
-      if (!p.label) return;
-      const next = row.placed.slice(i + 1).find((q) => q.lane === p.lane);
-      if (p.x1 + 4 + ctx.measureText(p.label).width < (next ? next.x0 - 3 : tx1)) ctx.fillText(p.label, p.x1 + 4, row.y + p.lane * BH + BH - 2);
-    });
+    for (const p of row.placed) if (p.label) ctx.fillText(p.label, p.onLeft ? p.x0 - 4 - p.tw : p.x1 + 4, row.y + p.lane * BH + BH - 2);
     if (narrow) halo(row.bx.label, tx0 + 6, row.y + 11, F(500, 11), C.ink);
     else {
       ctx.font = F(500, 12.5);

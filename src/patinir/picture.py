@@ -691,12 +691,15 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
             pen.text((0, y), name if pen.textlength(name, font=f_row) < G - 8 * S else name[: 18] + "…", font=f_row, fill=INK2)
             for q, found in zip(pieces, per_piece, strict=True):
                 left, right = q["p"]["x0"], q["p"]["x0"] + q["p"]["cols"]
+                told = left  # where the words before these end: words under neighbours never touch
                 for i0, i1, words in found:
                     x0, x1 = left + i0 * q["cw"], left + (i1 + 1) * q["cw"] - S
                     pen.rectangle([x0, y + 2 * S, x1, y + 5 * S], fill=(*INK, 200))
                     if words:
                         lw = pen.textlength(words, font=f_mono)
-                        pen.text((min(right - lw, max(left, (x0 + x1) / 2 - lw / 2)), y + 5 * S), words, font=f_mono, fill=INK2)
+                        tx = min(right - lw, max(told, (x0 + x1) / 2 - lw / 2))
+                        pen.text((tx, y + 5 * S), words, font=f_mono, fill=INK2)
+                        told = tx + lw + 5 * S
             y += 17 * S
         for name, per_piece in changed:
             text = name

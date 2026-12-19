@@ -34,6 +34,8 @@ view.save("wnt2-variants", "out")               # out/wnt2-variants.chromatin.ya
 ```
 
 `patinir serve out/wnt2-variants.chromatin.yaml --genome genomes/GRCm39` opens it in the viewer.
+The page's address keeps the place (`#gene=Wnt2&view=30000,95000`); `stretches=38250,39400;87450,88500`
+opens it on those stretches side by side, as a picture's several views.
 `View.around(store, "Wnt2")` takes the gene's place from a store that has it; `view.layout()`
 says where the rows are in the picture, in pixels, for whoever draws on it.
 
