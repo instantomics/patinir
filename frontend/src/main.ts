@@ -513,6 +513,13 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
     scene.extent = [Math.min(ends[0], ends[1], found.window[0]), Math.max(ends[0], ends[1], found.window[1])];
     scene.tracks = project.tracks.filter((t) => t.groups?.length && (t.chromosomes?.[found.chrom] || found.tracks.some((r) => r.track === t.id)))
       .map((info) => ({ info, field: null, own: null, marks: marksOf(info, found.chrom) }));
+    // the stretches marked on this chromosome, counted from this gene's start
+    scene.marks = (project.annotations ?? [])
+      .filter((m) => m.chrom.replace(/^chr/, "") === found.chrom.replace(/^chr/, ""))
+      .map((m) => {
+        const [x, y] = [onAxis(m.start), onAxis(m.end)].sort((p, q) => p - q);
+        return { a: x, b: y, label: m.label ?? "" };
+      });
     scene.genes = [];
     scene.motifs = [];
     scene.piece = null;

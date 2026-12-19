@@ -82,12 +82,23 @@ def _mix(strength: np.ndarray, less: np.ndarray) -> np.ndarray:
     return np.array(WELL, np.float32) + (pole - np.array(WELL, np.float32)) * strength[..., None]
 
 
-def picture(project: Project, gene: str, *, view: tuple[float, float] | None = None, ref: dict[str, str] | None = None,
-            draw: dict[str, str] | None = None, full: dict[str, float] | None = None, width: int = 1000,
-            scale: int = 2) -> bytes:
+def picture(project: Project, gene: str, **how) -> bytes:
+    """The PNG of ``gene``'s surroundings in a project (``draw`` says what ``how`` may be)."""
+    return draw(project, gene, **how)[0]
+
+
+def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None, ref: dict[str, str] | None = None,
+         draw: dict[str, str] | None = None, full: dict[str, float] | None = None, width: int = 1000,
+         scale: int = 2, annotations: list[dict] | None = None) -> tuple[bytes, dict]:
     """The PNG of ``gene``'s surroundings in a project: its window, or ``view`` (from, to: bases
     from the gene's start, in its direction). ``ref``, ``draw`` and ``full`` say, per track id,
-    what the page's *Compare with*, *Draw* and *Full colour at* would."""
+    what the page's *Compare with*, *Draw* and *Full colour at* would; ``annotations`` marks
+    stretches of the genome (the project's own when not given).
+
+    Also answers where things are in the picture, in its pixels, for whoever draws on it: the
+    left and right edge of the tracks and the bases they stand for (``x = left + (base - from)
+    / (to - from) * (right - left)``, bases counted from the gene's start in its direction), and
+    each row's or band's top and bottom."""
     from .server import locus as locus_of
 
     where = locus_of(project, gene)
@@ -173,6 +184,14 @@ def picture(project: Project, gene: str, *, view: tuple[float, float] | None = N
             height += n * (TH + 7 * S)
         plan.append(item)
     height += 8 * S
+    marks = []
+    for m in project.annotations if annotations is None else annotations:
+        if str(m.get("chrom", "")).removeprefix("chr") != str(chrom).removeprefix("chr"):
+            continue
+        m0, m1 = sorted(((int(m["start"]) - tss) * strand, (int(m["end"]) - tss) * strand))
+        if m1 >= a and m0 <= b:
+            marks.append((max(a, m0), min(b, m1), str(m.get("label") or "")))
+    layout_rows: list[dict] = []
 
     image = Image.new("RGB", (W, height), PAPER)
     pen = ImageDraw.Draw(image, "RGBA")
@@ -308,6 +327,8 @@ def picture(project: Project, gene: str, *, view: tuple[float, float] | None = N
 
         if how == "axis":
             n = len(groups)
+            layout_rows.append({"track": t.id, "what": "trend", "top": y, "bottom": y + TH})
+            layout_rows.append({"track": t.id, "what": "band", "top": y + TH + 5 * S, "bottom": y + TH + 5 * S + BAND})
             has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, n - 1, open_[:, 0],
                                          change[:, 0] if change is not None else None)
             _h, quiet, *_ = _columns(rel_open, np.c_[open_, mean], None, None, a, b, cols, n, None, None)
@@ -331,6 +352,7 @@ def picture(project: Project, gene: str, *, view: tuple[float, float] | None = N
             continue
         if how == "band":
             first = item["first"]
+            layout_rows.append({"track": t.id, "group": groups[first]["id"], "top": y, "bottom": y + TH})
             has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, first, None, None)
             row(y, has, v, v, v, v, most, True, full_)
             label_lines(y + 3 * S, [(groups[first]["label"], f_label, INK), (groups[first].get("note", ""), f_small, INK3)],
@@ -339,6 +361,7 @@ def picture(project: Project, gene: str, *, view: tuple[float, float] | None = N
             sh = item["sh"]
             for gi in item["strips"]:
                 strip(yy, gi, sh)
+                layout_rows.append({"track": t.id, "group": groups[gi]["id"], "top": yy, "bottom": yy + sh})
                 if sh >= 8 * S:
                     text = groups[gi]["label"]
                     while len(text) > 4 and pen.textlength(text, font=_font(9.5 * S)) > G - 8 * S:
@@ -347,6 +370,7 @@ def picture(project: Project, gene: str, *, view: tuple[float, float] | None = N
                 yy += sh + (0 if len(groups) > 40 else S)
             continue
         for gi, g in enumerate(groups):
+            layout_rows.append({"track": t.id, "group": g["id"], "top": y, "bottom": y + TH})
             is_ref = gi == 0 if compare == ABOVE else g["id"] == compare
             r_, rc_ = reference(gi)
             has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, gi, r_, rc_)
@@ -358,6 +382,20 @@ def picture(project: Project, gene: str, *, view: tuple[float, float] | None = N
                                     ("" if is_ref else f"vs {against}", f_small, INK3)], y + TH - 8 * S)
             y += TH + 7 * S
 
+    # marked stretches: a light band over every track, its words above the first
+    if marks and layout_rows:
+        top, bottom = min(r["top"] for r in layout_rows), max(r["bottom"] for r in layout_rows)
+        f_mark = _font(10 * S, True)
+        for m0, m1, label in marks:
+            x0, x1 = x_of(m0), max(x_of(m1), x_of(m0) + 2 * S)
+            pen.rectangle([x0, top, x1, bottom], fill=(214, 150, 20, 46), outline=(170, 110, 0, 150), width=1)
+            if label:
+                tw = pen.textlength(label, font=f_mark)
+                tx = min(W - tw - S, max(G, (x0 + x1) / 2 - tw / 2))
+                pen.rectangle([tx - 2 * S, top - 13 * S, tx + tw + 2 * S, top - S], fill=(255, 255, 255, 215))
+                pen.text((tx, top - 13 * S), label, font=f_mark, fill=(130, 84, 0))
     out = io.BytesIO()
     image.save(out, "PNG", optimize=True)
-    return out.getvalue()
+    layout = {"width": W, "height": height, "left": G, "right": G + cols, "from": a, "to": b, "gene": where["gene"]["name"],
+              "chrom": chrom, "tss": tss, "strand": strand, "rows": layout_rows}
+    return out.getvalue(), layout

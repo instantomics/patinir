@@ -84,6 +84,7 @@ def describe(project: Project) -> dict:
         "start": start,
         "per_base": [{"title": b.title, "chrom": b.chrom, "start": b.start, "end": b.end, "tracks": b.names}
                      for b in project.per_base],
+        "annotations": project.annotations,
     }
 
 

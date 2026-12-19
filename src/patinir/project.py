@@ -141,6 +141,9 @@ class Project:
     start: dict = field(default_factory=dict)
     #: values per base, shown in the DNA a piece opens out into
     per_base: list[PerBase] = field(default_factory=list)
+    #: stretches of the genome marked on every track, each with a few words:
+    #: ``{"chrom": "chr6", "start": 17991550, "end": 17991970, "label": "intron stretch"}``
+    annotations: list[dict] = field(default_factory=list)
 
     @classmethod
     def from_file(cls, path: str | Path) -> Project:
@@ -171,7 +174,8 @@ class Project:
         genome = Genome.from_folder(here / spec["genome"]) if spec.get("genome") else Genome(
             tracks[0].store.genome if tracks and tracks[0].store else "")
         per_base = [PerBase.load(here / b["file"], b.get("title")) for b in spec.get("per_base", [])]
-        return cls(spec.get("title", path.stem), genome, tracks, spec.get("start", {}), per_base)
+        return cls(spec.get("title", path.stem), genome, tracks, spec.get("start", {}), per_base,
+                   list(spec.get("annotations", [])))
 
     @classmethod
     def of_store(cls, store: str | Path, genome: str | Path | None = None, title: str | None = None) -> Project:

@@ -62,6 +62,8 @@ export interface ProjectInfo {
   start: { gene?: string; motifs?: string[] };
   /** stretches with a value a base (an importance), shown in the DNA a piece opens out into */
   per_base?: { title: string; chrom: string; start: number; end: number; tracks: string[] }[];
+  /** stretches of the genome marked on every track, each with a few words */
+  annotations?: { chrom: string; start: number; end: number; label?: string }[];
 }
 export interface Region {
   id: string;

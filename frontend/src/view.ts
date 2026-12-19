@@ -66,6 +66,8 @@ export interface Scene {
   draw: Record<string, "rows" | "band">;
   /** per track: the change, as a ratio, at which the colour is full (2: twice or half) */
   full: Record<string, number>;
+  /** marked stretches of the axis, each with a few words */
+  marks?: { a: number; b: number; label: string }[];
   mode: "whole" | "open";
   v0: number;
   v1: number;
@@ -815,6 +817,27 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       ctx.fillStyle = C.ink2;
       ctx.fillText(band.t.info.axis.low, 0, band.y + 10);
       ctx.fillText(band.t.info.axis.high, 0, band.y + BAND - 2);
+    }
+  }
+
+  // marked stretches: a light band over every track, its words above the first
+  if (scene.marks?.length && (rows.length || strips.length)) {
+    const tops = [...rows.map((r) => r.y), ...strips.map((r) => r.y), ...bands.map((r) => r.y)];
+    const ends = [...rows.map((r) => r.y + TH), ...strips.map((r) => r.y + SH), ...bands.map((r) => r.y + BAND)];
+    const y0 = Math.min(...tops);
+    const y1 = Math.max(...ends);
+    for (const m of scene.marks) {
+      for (const s of segs) {
+        if (m.b < s.a || m.a > s.b) continue;
+        const x0 = X(s, Math.max(s.a, m.a));
+        const x1 = Math.max(X(s, Math.min(s.b, m.b)), x0 + 2);
+        ctx.fillStyle = "rgba(214, 150, 20, 0.18)";
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.strokeStyle = "rgba(170, 110, 0, 0.6)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(x0) + 0.5, y0 + 0.5, Math.max(1, Math.round(x1 - x0)), y1 - y0 - 1);
+        if (m.label) halo(m.label, Math.max(s.x0, Math.min(s.x1 - ctx.measureText(m.label).width, (x0 + x1) / 2 - ctx.measureText(m.label).width / 2)), y0 - 3, F(600, 10.5), C.ink);
+      }
     }
   }
 
