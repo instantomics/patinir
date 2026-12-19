@@ -43,7 +43,8 @@ with that piece opened into its bases.
 tracks by their id or their place) shows the picture of the place itself, drawn again by the
 server at every move: each part (the stretch above, each view, each piece of bases) is zoomed
 with its − and +, with Ctrl and the wheel or a pinch, and moved by dragging; the plain wheel
-scrolls the page. A click in a view opens its bases there. `figure=<name>` opens a figure the
+scrolls the page. A click in a view opens its bases there; pointing at a row says what it
+holds at that place and the change from what it is compared with. `figure=<name>` opens a figure the
 view keeps under that name. So a
 picture in a text and the page it opens are the same thing. *All of the viewer* goes to the
 page with all its controls, on the same stretches.

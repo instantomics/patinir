@@ -174,6 +174,8 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
   const onButtons = (e: Event) => !!(e.target as HTMLElement).closest?.(".fig-zoom");
 
   let drag: { h: Hit; x: number; k: number; start: Span; moved: boolean } | null = null;
+  let resting = 0;
+  let pointed = 0;
   stage.addEventListener("pointerdown", (e) => {
     const { x, y, k } = at(e);
     const h = hit(x, y);
@@ -214,7 +216,46 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
     const row = layout.rows.find((q) => y >= q.top && y <= q.bottom);
     const track = row ? project.tracks.find((t) => t.id === row.track) : undefined;
     const group = row?.group ? track?.groups?.find((g) => g.id === row.group)?.label : "";
-    readout.textContent = [where, track?.label, group].filter(Boolean).join(" · ");
+    const said = [where, track?.label, group].filter(Boolean).join(" · ");
+    readout.textContent = said;
+    // what the row holds there, once the pointer rests: its value, and the change from what it is compared with
+    clearTimeout(resting);
+    if (h.kind === "piece" || !track?.groups?.length) return;
+    resting = window.setTimeout(async () => {
+      const mine = ++pointed;
+      let found: { track: string; position: number; values: number[] }[];
+      try {
+        found = await get("at", { gene, at: rel });
+      } catch {
+        return;
+      }
+      const here = found.find((f) => f.track === track.id);
+      if (mine !== pointed || !here || readout.textContent !== said) return;
+      const groups = track.groups;
+      const n = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toPrecision(2));
+      const gi = row?.group ? groups.findIndex((g) => g.id === row.group) : -1;
+      let more: string;
+      if (gi < 0 && track.axis) {
+        // a track along an axis: its two ends there
+        more = `${groups[0].label} ${n(here.values[0])} · ${groups[groups.length - 1].label} ${n(here.values[groups.length - 1])}`;
+      } else if (gi < 0) {
+        // a row of the overview: what the track is compared with
+        const ri = Math.max(0, groups.findIndex((g) => g.id === (kept.ref ?? track.reference)));
+        more = `${groups[ri].label} ${n(here.values[ri])}`;
+      } else {
+        const against = kept.ref ?? track.reference ?? groups[0].id;
+        const ri = against === "above" ? Math.max(0, gi - 1) : groups.findIndex((g) => g.id === against);
+        const v = here.values[gi];
+        const r = against === "mean" ? here.values.reduce((a, c) => a + c, 0) / here.values.length : ri >= 0 ? here.values[ri] : NaN;
+        more = n(v);
+        if (Number.isFinite(r) && ri !== gi && r > 0) {
+          const change = 100 * (v / r - 1);
+          const digits = Math.abs(change) >= 99.5 && Math.abs(change) < 100 ? 1 : 0;
+          more += ` · ${against === "mean" ? "the mean" : groups[ri].label} ${n(r)} · ${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(digits)} %`;
+        }
+      }
+      readout.textContent = `${said}: ${more}`;
+    }, 110);
   });
   const up = (e: PointerEvent) => {
     stage.classList.remove("grab");

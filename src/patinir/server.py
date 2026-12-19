@@ -209,6 +209,25 @@ def draw_figure(project: Project, gene: str, *, view: str = "", context: str = "
     return {"png": base64.b64encode(png).decode(), "layout": layout}
 
 
+def values_at(project: Project, gene: str, at: float) -> list[dict]:
+    """What each track holds at a place (``at``: bases from the gene's start, in its direction):
+    its groups' values at the model's position nearest to it, for whoever points at a picture."""
+    where = locus(project, gene)
+    place = round(int(where["tss"]) + int(where["strand"]) * at)
+    out = []
+    for t in project.tracks:
+        if t.store is None:
+            continue
+        reach = max(3 * int(t.store.step), 30)
+        positions, values = t.store.exact(where["chrom"], max(0, place - reach), place + reach + 1)
+        if not len(positions):
+            continue
+        nearest = int(np.argmin(np.abs(positions.astype(np.int64) - place)))
+        out.append({"track": t.id, "position": int(positions[nearest]),
+                    "values": [round(float(v), 4) for v in values[nearest]]})
+    return out
+
+
 def window(project: Project, track: str, gene: str) -> dict:
     """A track's values around a gene: groups x positions, little-endian float32 as base64."""
     t = project.track(track)
@@ -349,6 +368,10 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
         return draw_figure(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
                            effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, width=width, density=density,
                            named=figure)
+
+    @router.get("/api/at")
+    def get_at(gene: str, at: float, project: Project = ProjectDep) -> list[dict]:
+        return values_at(project, gene, at)
 
     @router.get("/api/search")
     def get_search(q: str = Query(""), project: Project = ProjectDep) -> list[dict]:
