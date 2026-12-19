@@ -101,11 +101,17 @@ def picture(project: Project, gene: str, **how) -> bytes:
 
 def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None, ref: dict[str, str] | None = None,
          draw: dict[str, str] | None = None, full: dict[str, float] | None = None, width: int = 1000,
-         scale: int = 2, annotations: list[dict] | None = None) -> tuple[bytes, dict]:
+         scale: int = 2, annotations: list[dict] | None = None, context: tuple[float, float] | None = None,
+         dna: tuple[float, float] | None = None) -> tuple[bytes, dict]:
     """The PNG of ``gene``'s surroundings in a project: its window, or ``view`` (from, to: bases
     from the gene's start, in its direction). ``ref``, ``draw`` and ``full`` say, per track id,
     what the page's *Compare with*, *Draw* and *Full colour at* would; ``annotations`` marks
     stretches of the genome (the project's own when not given).
+
+    ``context`` (from, to) draws the genes over that wider stretch above, with the view fanning out
+    of it to the tracks, so a close view says where it lies. ``dna`` (from, to: at most a few
+    hundred bases inside the view) fans a piece out below the tracks into its bases, as the
+    gene's strand reads them, with the boxes on them and what each variant changes.
 
     Also answers where things are in the picture, in its pixels, for whoever draws on it: the
     left and right edge of the tracks and the bases they stand for (``x = left + (base - from)
@@ -119,6 +125,8 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
     a, b = float(min(a, b)), float(max(a, b))
     g0, g1 = (tss + a, tss + b) if strand == 1 else (tss - b, tss - a)
     g0, g1 = math.floor(g0), math.ceil(g1) + 1
+    ca, cb = (float(min(context)), float(max(context))) if context else (a, b)
+    ca, cb = min(ca, a), max(cb, b)
     S = scale
     G, W = 150 * S, width * S
     cols = W - G - S
@@ -131,7 +139,8 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
     height = 72 * S
     genes = []
     if project.genome.genes is not None:
-        genes = project.genome.genes.overlapping(chrom, g0, g1)
+        gc0, gc1 = (tss + ca, tss + cb) if strand == 1 else (tss - cb, tss - ca)
+        genes = project.genome.genes.overlapping(chrom, math.floor(gc0), math.ceil(gc1) + 1)
     # genes in lanes, each with room for its name beside it (placed in pixels, so names never
     # run into a neighbour)
     from PIL import Image, ImageDraw
@@ -139,10 +148,11 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
     measure = ImageDraw.Draw(Image.new("RGB", (4, 4)))
     f_gene, f_gene_bold = _font(10.5 * S, False, True), _font(10.5 * S, True, True)
     x_at = lambda rel: G + (rel - a) / (b - a) * cols
+    cx = lambda rel: G + (rel - ca) / (cb - ca) * cols  # on the context above (the view itself without one)
     lanes: list[list[tuple[float, float, float, float, float, str, dict]]] = []
     opened_first = sorted(genes, key=lambda x: (x["name"] != where["gene"]["name"], -(x["end"] - x["start"])))
     for t_ in opened_first[:60]:
-        q0, q1 = sorted((x_at((t_["start"] - tss) * strand), x_at((t_["end"] - tss) * strand)))
+        q0, q1 = sorted((cx((t_["start"] - tss) * strand), cx((t_["end"] - tss) * strand)))
         q0, q1 = max(G, q0), min(W - S, q1)
         if q1 < G or q0 > W - S:
             continue
@@ -162,6 +172,9 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
                 lanes.append([(left, right, q0, q1, tx, text, t_)])
     gene_y = height
     height += max(1, len(lanes)) * 17 * S + 10 * S
+    fan_y = height
+    if context:
+        height += 34 * S + 26 * S  # the fan from the context down to the view, and the view's own ruler
     for t in tracks:
         got = t.store.along(chrom, max(0, g0), g1, max(100, min(cols, 40000)))
         rel_open = (np.asarray(got["open_at"]).astype(np.float64) - tss) * strand
@@ -227,6 +240,41 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
         box_lanes = max(1, len(ends))
         box_plan.append({"t": t, "y": height, "lanes": box_lanes, "placed": placed})
         height += box_lanes * 13 * S + 8 * S
+    # the DNA of a piece, below: its bases, the boxes on them, what each variant changes
+    piece = None
+    if dna and project.genome.sequence is not None:
+        d0, d1 = math.floor(max(a, min(dna))), math.ceil(min(b, max(dna)))
+        if 8 <= d1 - d0 <= 400:
+            lo_p, hi_p = (tss + d0, tss + d1) if strand == 1 else (tss - d1 + 1, tss - d0 + 1)
+            letters = project.genome.sequence.sequence(chrom, lo_p, hi_p).upper()
+            if strand == -1:
+                letters = letters[::-1].translate(str.maketrans("ACGT", "TGCA"))
+            changed = []  # (the variant's name, {base index: new letter})
+            seen = set()
+            for t in tracks:
+                names = {g["id"]: g["label"] for g in t.store.groups}
+                for v in (t.store.about.get("source") or {}).get("variants") or []:
+                    at = {}
+                    for pos, _ref, alt in v["edits"]:
+                        i = (int(pos) - tss) * strand - d0
+                        if 0 <= i < d1 - d0:
+                            at[i] = alt if strand == 1 else alt.translate(str.maketrans("ACGT", "TGCA"))
+                    if at and v["id"] not in seen:
+                        seen.add(v["id"])
+                        changed.append((names.get(v["id"], v["id"]), at))
+            on_piece = []  # (the track's name, [(first base index, last, words)])
+            for t in project.tracks:
+                if t.boxes is None:
+                    continue
+                found = []
+                for bx in t.boxes.on(chrom):
+                    r0, r1 = sorted(((bx["start"] - tss) * strand, (bx["end"] - 1 - tss) * strand))
+                    if r1 >= d0 and r0 < d1:
+                        found.append((max(0, r0 - d0), min(d1 - d0 - 1, r1 - d0), bx["label"]))
+                if found:
+                    on_piece.append((t.label, sorted(found)))
+            piece = {"d0": d0, "d1": d1, "letters": letters, "changed": changed[:10], "boxes": on_piece, "y": height}
+            height += 30 * S + 20 * S + 22 * S + len(on_piece) * 17 * S + len(piece["changed"]) * 19 * S + 6 * S
     height += 8 * S
     marks = []
     for m in project.annotations if annotations is None else annotations:
@@ -278,16 +326,28 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
     # the ruler: bases from the gene's start
     ry = 68 * S
     pen.line([(G, ry), (W - S, ry)], fill=RULE, width=S)
-    step = 10 ** math.floor(math.log10((b - a) / 4))
-    step = next(m * step for m in (1, 2, 5, 10) if (b - a) / (m * step) <= 7)
-    tick = math.ceil(a / step) * step
-    while tick <= b:
-        x = x_of(tick)
-        pen.line([(x, ry - 4 * S), (x, ry)], fill=INK3, width=S)
-        label = _dist(tick)
-        lw = pen.textlength(label, font=f_mono)
-        pen.text((min(W - lw, max(G, x - lw / 2)), ry - 17 * S), label, font=f_mono, fill=INK if label == "TSS" else INK3)
-        tick += step
+    def ruler(y: int, r0: float, r1: float, place) -> None:
+        """Ticks along a stretch, each with how far it is from the gene's start."""
+        step = 10 ** math.floor(math.log10((r1 - r0) / 4))
+        step = next(m * step for m in (1, 2, 5, 10) if (r1 - r0) / (m * step) <= 7)
+        tick = math.ceil(r0 / step) * step
+        while tick <= r1:
+            x = place(tick)
+            pen.line([(x, y - 4 * S), (x, y)], fill=INK3, width=S)
+            label = _dist(tick)
+            lw = pen.textlength(label, font=f_mono)
+            pen.text((min(W - lw, max(G, x - lw / 2)), y - 17 * S), label, font=f_mono, fill=INK if label == "TSS" else INK3)
+            tick += step
+
+    def fan(x0: float, x1: float, y0: int, x2: float, x3: float, y1: int, alpha: int = 18) -> None:
+        """A stretch opening out: from x0..x1 at y0 to x2..x3 at y1."""
+        ts = np.linspace(0, 1, 24)
+        ease = ts * ts * (3 - 2 * ts)
+        left = [(x0 + (x2 - x0) * e, y0 + (y1 - y0) * t) for t, e in zip(ts, ease, strict=True)]
+        right = [(x1 + (x3 - x1) * e, y0 + (y1 - y0) * t) for t, e in zip(ts, ease, strict=True)]
+        pen.polygon(left + right[::-1], fill=(*INK, alpha))
+
+    ruler(ry, ca, cb, cx)
     pen.text((0, ry - 17 * S), "from the start", font=f_small, fill=INK3)
 
     # genes: the transcript as a line, its exons as boxes, its name beside it
@@ -298,13 +358,22 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
             colour = INK if opened else INK3
             pen.line([(x0, y), (x1, y)], fill=colour, width=S)
             for e0, e1 in t_["exons"]:
-                q0, q1 = sorted((x_of((e0 - tss) * strand), x_of((e1 - tss) * strand)))
+                q0, q1 = sorted((cx((e0 - tss) * strand), cx((e1 - tss) * strand)))
                 if q1 >= G and q0 <= W:
                     pen.rectangle([max(G, q0), y - 4 * S, min(W - S, max(q1, q0 + S)), y + 4 * S], fill=colour)
             if text:
                 pen.text((tx, y - 7 * S), text, font=f_gene_bold if opened else f_gene, fill=INK if opened else INK2)
     if lanes:
         pen.text((0, gene_y + S), "Genes", font=f_small, fill=INK3)
+    if context:
+        # where the view lies in its surroundings, opening out into the tracks below
+        xa = cx(a)
+        xb = max(cx(b), xa + 2 * S)
+        pen.rectangle([xa, ry, xb, fan_y], fill=(*INK, 18))
+        fan(xa, xb, fan_y, G, W - S, fan_y + 34 * S)
+        vy = fan_y + 34 * S + 20 * S
+        pen.line([(G, vy), (W - S, vy)], fill=RULE, width=S)
+        ruler(vy, a, b, x_of)
 
     def row(y: int, has, quiet, v, cv, cr, most: float, is_ref: bool, full_: float) -> None:
         """A row: the compared shape pale, the change from it filled, the group's own line thin."""
@@ -456,6 +525,55 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
                 tx = min(W - tw - S, max(G, (x0 + x1) / 2 - tw / 2))
                 pen.rectangle([tx - 2 * S, top - 13 * S, tx + tw + 2 * S, top - S], fill=(255, 255, 255, 215))
                 pen.text((tx, top - 13 * S), label, font=f_mark, fill=(130, 84, 0))
+    if piece is not None and layout_rows:
+        d0, d1, letters = piece["d0"], piece["d1"], piece["letters"]
+        n = d1 - d0
+        cw = cols / n
+        top, bottom = min(r["top"] for r in layout_rows), max(r["bottom"] for r in layout_rows)
+        y = piece["y"]
+        pen.rectangle([x_of(d0), top, max(x_of(d1), x_of(d0) + 2 * S), y], fill=(*INK, 16))
+        fan(x_of(d0), max(x_of(d1), x_of(d0) + 2 * S), y, G, W - S, y + 30 * S)
+        y += 30 * S + 18 * S
+        every = next(m for m in (10, 20, 50, 100) if n / m <= 9)
+        for r in range(math.ceil(d0 / every) * every, d1, every):
+            x = G + (r - d0 + 0.5) * cw
+            pen.line([(x, y - 4 * S), (x, y)], fill=INK3, width=S)
+            label = "TSS" if r == 0 else f"{'+' if r > 0 else '−'}{abs(r):,}"  # to the base: these are bases
+            lw = pen.textlength(label, font=f_mono)
+            pen.text((min(W - lw, max(G, x - lw / 2)), y - 17 * S), label, font=f_mono, fill=INK3)
+        base = {"A": (52, 152, 90), "C": (47, 111, 181), "G": (222, 150, 40), "T": (200, 62, 62)}
+        f_base = _font(min(13 * S, cw * 1.25), True)
+        f_row = _font(10.5 * S)
+
+        def cell(i: int, yy: int, letter: str, strong: bool) -> None:
+            colour = base.get(letter, INK3)
+            pen.rectangle([G + i * cw, yy, G + (i + 1) * cw - S, yy + 18 * S], fill=(*colour, 105 if strong else 42))
+            if cw >= 5 * S:
+                lw = pen.textlength(letter, font=f_base)
+                pen.text((G + i * cw + (cw - S - lw) / 2, yy + 9 * S - f_base.size * 0.62), letter, font=f_base,
+                         fill=INK if strong else colour)
+
+        for i, letter in enumerate(letters):
+            cell(i, y, letter, False)
+        pen.text((0, y + 2 * S), "Sequence", font=f_row, fill=INK2)
+        y += 22 * S
+        for name, found in piece["boxes"]:
+            pen.text((0, y), name if pen.textlength(name, font=f_row) < G - 8 * S else name[: 18] + "…", font=f_row, fill=INK2)
+            for i0, i1, words in found:
+                x0, x1 = G + i0 * cw, G + (i1 + 1) * cw - S
+                pen.rectangle([x0, y + 2 * S, x1, y + 5 * S], fill=(*INK, 200))
+                if words:
+                    lw = pen.textlength(words, font=f_mono)
+                    pen.text((min(W - lw, max(G, (x0 + x1) / 2 - lw / 2)), y + 5 * S), words, font=f_mono, fill=INK2)
+            y += 17 * S
+        for name, at in piece["changed"]:
+            text = name
+            while len(text) > 4 and pen.textlength(text, font=f_row) > G - 8 * S:
+                text = text[:-2].rstrip() + "…"
+            pen.text((0, y + 2 * S), text, font=f_row, fill=INK2)
+            for i, letter in at.items():
+                cell(i, y, letter, True)
+            y += 19 * S
     out = io.BytesIO()
     image.save(out, "PNG", optimize=True)
     layout = {"width": W, "height": height, "left": G, "right": G + cols, "from": a, "to": b, "gene": where["gene"]["name"],
