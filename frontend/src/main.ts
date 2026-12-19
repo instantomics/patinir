@@ -531,7 +531,7 @@ async function open(gene: string, view?: [number, number], spot?: [number, numbe
           return { a, b: c, label: b.label, shade: b.score == null || !(hi > lo) ? 1 : (b.score - lo) / (hi - lo) };
         }).sort((p, q) => p.a - q.a);
         const order = project.tracks.map((x) => x.id);
-        scene.boxes = [...(scene.boxes ?? []).filter((b) => b.id !== t.id), { id: t.id, label: t.label, items }]
+        scene.boxes = [...(scene.boxes ?? []).filter((b) => b.id !== t.id), { id: t.id, label: t.label, draw: t.draw, items }]
           .sort((p, q) => order.indexOf(p.id) - order.indexOf(q.id));
         request();
       }, () => undefined);
@@ -1323,6 +1323,12 @@ async function start(): Promise<void> {
     scene.mode = "open";
   }
   if (gene) await open(gene, view && view.length === 2 && view.every(Number.isFinite) ? [view[0], view[1]] : undefined);
+  // `dna=a,b`: a piece opened into its bases from the start, as a picture's own (around its middle)
+  const bases = (want.get("dna") ?? "").split(";")[0].split(",").map(Number);
+  if (gene && bases.length === 2 && bases.every(Number.isFinite) && project.genome.sequence) {
+    scene.piece = Math.round((bases[0] + bases[1]) / 2);
+    request();
+  }
   else {
     note.hidden = false;
     note.textContent = "Type a gene's name above to open its surroundings.";

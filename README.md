@@ -26,6 +26,7 @@ view.add_track("Accessibility", values, groups=["Reference", "GATA swap"], start
                changes=["", "17942483-17942484 TC>CT"], draw="rows", full_at=8)
 view.add_track("Measured", store="lsec.zarr.zip", compare="CTL")   # a store that exists
 view.add_boxes("Peaks", [("chr6", 17991550, 17991970, "intron peak")])   # stretches, as boxes
+view.add_boxes("Links", [("chr6", 17991760, 18030584, "acts on Wnt2")], draw="arcs")   # or "points"
 view.mark("chr6", 17991550, 17991970, "intron stretch")
 view.remove("Measured")
 
@@ -35,7 +36,8 @@ view.save("wnt2-variants", "out")               # out/wnt2-variants.chromatin.ya
 
 `patinir serve out/wnt2-variants.chromatin.yaml --genome genomes/GRCm39` opens it in the viewer.
 The page's address keeps the place (`#gene=Wnt2&view=30000,95000`); `stretches=38250,39400;87450,88500`
-opens it on those stretches side by side, as a picture's several views.
+opens it on those stretches side by side, as a picture's several views, and `dna=38780,38835`
+with that piece opened into its bases.
 `View.around(store, "Wnt2")` takes the gene's place from a store that has it; `view.layout()`
 says where the rows are in the picture, in pixels, for whoever draws on it.
 
@@ -47,8 +49,17 @@ view as its bases, with the boxes on them and what each variant changes:
 view.picture("wnt2.png", context=(-4300, 91500), overview=["accessibility", "regions"],
              view=[(38250, 39400), (87450, 88500)],      # two panels, same rows and scale
              show=["accessibility", "motifs"],           # the tracks the panels show (all when left out)
-             dna=[(38780, 38835), (88030, 88125)])       # a piece of each panel, to the base
+             dna=[(38780, 38835), (88030, 88125)],       # a piece of each panel, to the base
+             logos=["Erg", "GATA4"],                     # those motifs as logos where they match the bases
+             effect=True)                                # each row's change in its panel, as a number
 ```
+
+Two ids in a list of their own in `overview` (`[["measured", "predicted"], "regions"]`) are drawn
+over each other in one row, each to its own top.
+
+**A gene has one zero point**: its start in the genome's genes (the canonical transcript's),
+whatever start each track's model took. So the same number of bases from the start is the same
+place in every view of that gene; a genome without genes takes the first track's own start.
 
 ## What it shows
 

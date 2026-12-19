@@ -155,6 +155,10 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
     opened = view.layout(view=[(-700, -300), (300, 700)], overview=["accessibility"], show=["accessibility"])
     assert [p["from"] for p in opened["panels"]] == [-700, 300] and opened["context"]["to"] == 700
     assert [r.get("group") or r["what"] for r in opened["rows"]] == ["reference", "gg-cc", "site-off", "overview"]
+    # two places that are linked, as a bow; the change of each row as a number
+    view.add_boxes("Links", [("chr1", 4450, 5000, "linked")], draw="arcs")
+    assert view.layout(view=(-800, 800), effect=True)["rows"][-1]["what"] == "arcs"
+    view.remove("Links")
 
     saved = view.save("Abc1 variants", tmp_path)
     assert saved.name == "abc1-variants.chromatin.yaml" and (tmp_path / "abc1-variants.accessibility.zarr.zip").is_file()

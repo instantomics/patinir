@@ -125,17 +125,22 @@ class View:
         return self
 
     def add_boxes(self, label: str, boxes=None, *, bed: str | Path | None = None, data: str | None = None,
-                  id: str | None = None) -> View:
+                  id: str | None = None, draw: str | None = None) -> View:
         """A track of boxes: stretches of the genome with a few words each (peaks, elements,
         anything with a start and an end). ``boxes``: rows of (chrom, start, end[, words[,
         score]]) in the genome's own positions (one-based, both ends in), a higher score a
-        darker box; or ``bed``: a BED file; or ``data``: the id a host knows such a file by."""
+        darker box; or ``bed``: a BED file; or ``data``: the id a host knows such a file by.
+        ``draw``: ``"arcs"`` draws each stretch as a bow from its start to its end (two places
+        that are linked), ``"points"`` as a pin at its middle, taller for a higher score."""
+        if draw not in (None, "boxes", "arcs", "points"):
+            raise ValueError("a track of boxes is drawn as boxes, arcs or points")
         if sum(x is not None for x in (boxes, bed, data)) != 1:
             raise ValueError("a track of boxes is rows, a BED file or a data id: one of them")
         tid = id or _slug(label)
         if any(t["id"] == tid for t in self.tracks):
             raise ValueError(f"there is a track {tid!r} already: remove it first, or give another id")
-        track: dict = {"id": tid, "label": label, "draw": None, "compare": None, "full_at": None}
+        track: dict = {"id": tid, "label": label, "draw": None if draw == "boxes" else draw, "compare": None,
+                       "full_at": None}
         if data is not None:
             track["boxes_data"] = str(data)
         elif bed is not None:
@@ -199,7 +204,7 @@ class View:
             if "data" in t or "boxes_data" in t:
                 continue
             if "boxes" in t:
-                tracks.append(Track(t["id"], t["label"], kind="boxes", boxes=t["boxes"]))
+                tracks.append(Track(t["id"], t["label"], kind="boxes", boxes=t["boxes"], draw=t["draw"]))
                 continue
             path = self._write(t, folder / f"{i}-{t['id']}.zarr.zip") if "values" in t else t["store"]
             tracks.append(Track(t["id"], t["label"], store=AccessibilityStore(path), reference=t["compare"],
@@ -245,6 +250,8 @@ class View:
                 named = t.get("boxes_data") or f"{stem}.{t['id']}.bed"
                 lines.append(f"- boxes: {json.dumps(named)}")
                 lines.append(f"  label: {json.dumps(t['label'], ensure_ascii=False)}")
+                if t["draw"]:
+                    lines.append(f"  draw: {json.dumps(t['draw'])}")
                 continue
             if "values" in t:
                 where = ("store", self._write(t, folder / f"{stem}.{t['id']}.zarr.zip").name)

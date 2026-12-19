@@ -69,7 +69,7 @@ export interface Scene {
   /** marked stretches of the axis, each with a few words */
   marks?: { a: number; b: number; label: string }[];
   /** tracks of boxes: stretches of the axis with a few words each (peaks, elements) */
-  boxes?: { id: string; label: string; items: { a: number; b: number; label: string; shade: number }[] }[];
+  boxes?: { id: string; label: string; draw?: string | null; items: { a: number; b: number; label: string; shade: number }[] }[];
   mode: "whole" | "open";
   v0: number;
   v1: number;
@@ -382,6 +382,13 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   const boxRows = (scene.boxes ?? []).map((bx) => {
     const placed: { x0: number; x1: number; lane: number; label: string; shade: number; tw: number; onLeft: boolean }[] = [];
     const ends: number[] = [];
+    // as arcs (a bow from a stretch's start to its end) or points (a pin at its middle): one row
+    const kind = bx.draw === "arcs" || bx.draw === "points" ? bx.draw : "boxes";
+    if (kind !== "boxes") {
+      const row = { bx, y, lanes: 2, h: 34, kind, placed };
+      y += 34 + 6;
+      return row;
+    }
     ctx.font = F(400, 10);
     for (const s of segs) {
       const here = bx.items.filter((it) => it.b >= s.a && it.a <= s.b).sort((p, q) => X(s, p.a) - X(s, q.a));
@@ -399,7 +406,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
       }
     }
     const lanes = Math.max(1, ends.length);
-    const row = { bx, y, lanes, placed };
+    const row = { bx, y, lanes, h: lanes * BH + 2, kind, placed };
     y += lanes * BH + 8;
     return row;
   });
@@ -876,7 +883,53 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   for (const row of boxRows) {
     for (const s of segs) {
       ctx.fillStyle = C.well;
-      ctx.fillRect(s.x0, row.y, s.x1 - s.x0, row.lanes * BH + 2);
+      ctx.fillRect(s.x0, row.y, s.x1 - s.x0, row.h);
+    }
+    if (row.kind !== "boxes") {
+      const base = row.y + row.h - 3;
+      ctx.font = F(400, 10);
+      for (const s of segs)
+        clip(s.x0, row.y, s.x1 - s.x0, row.h, () => {
+          ctx.strokeStyle = C.ink;
+          for (const it of row.bx.items) {
+            if (it.b < s.a || it.a > s.b) continue;
+            const xa = X(s, it.a);
+            const xb = X(s, it.b);
+            const mid = (xa + xb) / 2;
+            const tw = it.label ? ctx.measureText(it.label).width : 0;
+            ctx.globalAlpha = 0.4 + 0.5 * it.shade;
+            ctx.fillStyle = C.ink;
+            if (row.kind === "arcs") {
+              const rise = Math.min(row.h - 16, Math.max(7, (xb - xa) * 0.3));
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.ellipse(mid, base, Math.max(1, (xb - xa) / 2), rise, 0, Math.PI, 2 * Math.PI);
+              ctx.stroke();
+              for (const foot of [xa, xb]) {
+                ctx.beginPath();
+                ctx.arc(foot, base, 2, 0, 2 * Math.PI);
+                ctx.fill();
+              }
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = C.ink2;
+              if (tw && mid >= s.x0 && mid <= s.x1) ctx.fillText(it.label, Math.min(s.x1 - tw, Math.max(s.x0, mid - tw / 2)), base - rise - 4);
+            } else if (mid >= s.x0 && mid <= s.x1) {
+              const top = base - (0.35 + 0.65 * it.shade) * (row.h - 12);
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(mid, base);
+              ctx.lineTo(mid, top);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(mid, top, 3, 0, 2 * Math.PI);
+              ctx.fill();
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = C.ink2;
+              if (tw) ctx.fillText(it.label, mid + 6 + tw > s.x1 ? mid - 6 - tw : mid + 6, top + 3);
+            }
+          }
+          ctx.globalAlpha = 1;
+        });
     }
     ctx.fillStyle = C.ink;
     for (const p of row.placed) {
@@ -1013,7 +1066,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     ctx.globalAlpha = 1;
   }
   const boxesAt = boxRows.map((r) => ({
-    id: r.bx.id, label: r.bx.label, y0: r.y, y1: r.y + r.lanes * BH + 2,
+    id: r.bx.id, label: r.bx.label, y0: r.y, y1: r.y + r.h,
     placed: r.placed.map((p) => ({ x0: p.x0, x1: p.x1, y: r.y + 2 + p.lane * BH, label: p.label })),
   }));
   return { segs, boxes: boxesAt, strips: strips.map((st) => ({ track: st.t.info.id, gi: st.gi, y0: st.y, y1: st.y + SH + SG })), W, tx0, tx1, ramp, cfgY, cfgX: cfgRow ? 0 : G - 32, cfgIcon: !cfgRow };

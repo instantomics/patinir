@@ -176,7 +176,9 @@ class Track:
     reference: str | None = None
     draw: str | None = None
     full_at: float | None = None
-    #: of the kind ``boxes``: stretches with a few words, drawn as boxes
+    #: of the kind ``boxes``: stretches with a few words, drawn as boxes, or (``draw``) as
+    #: ``"arcs"`` (a bow from each stretch's start to its end: what is linked) or ``"points"``
+    #: (a pin at each stretch's middle, taller for a higher score)
     boxes: Boxes | None = None
 
 
@@ -241,7 +243,7 @@ class Project:
         for i, t in enumerate(spec.get("tracks") or []):
             if t.get("boxes") and not str(t["boxes"]).startswith("dat_"):
                 tracks.append(Track(f"track{i + 1}", t.get("label") or Path(t["boxes"]).stem, kind="boxes",
-                                    boxes=Boxes.from_bed(path.parent / t["boxes"])))
+                                    draw=t.get("draw"), boxes=Boxes.from_bed(path.parent / t["boxes"])))
                 continue
             if not t.get("store"):
                 continue

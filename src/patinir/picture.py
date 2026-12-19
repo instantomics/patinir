@@ -113,7 +113,8 @@ def picture(project: Project, gene: str, **how) -> bytes:
 def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None = None,
          draw: dict[str, str] | None = None, full: dict[str, float] | None = None, width: int = 1000,
          scale: int = 2, annotations: list[dict] | None = None, context: tuple[float, float] | None = None,
-         dna=None, overview=None, show: list[str] | None = None) -> tuple[bytes, dict]:
+         dna=None, overview=None, show: list[str] | None = None, effect: bool = False,
+         logos: list[str] | None = None) -> tuple[bytes, dict]:
     """The PNG of ``gene``'s surroundings in a project: its window, or ``view`` (from, to: bases
     from the gene's start, in its direction). ``ref``, ``draw`` and ``full`` say, per track id,
     what the page's *Compare with*, *Draw* and *Full colour at* would; ``annotations`` marks
@@ -125,12 +126,18 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
     - ``context`` (from, to) draws the genes over that wider stretch above, with the view fanning
       out of it to the tracks, so a close view says where it lies. ``overview`` (track ids, or
       True for all) also draws those tracks over the context, one quiet row each: what the track
-      is compared with, or its boxes.
+      is compared with, or its boxes. Two or three ids in a list of their own are drawn over
+      each other in one row, each to its own top (what is measured as a shape, what is predicted
+      as a line on it).
     - ``view`` may be several stretches (a list of (from, to), at most six): each fans out of the
       context into a panel of its own, side by side, all with the same rows and the same scale.
     - ``dna`` (from, to: at most a few hundred bases inside a view; one for each view at most)
       fans a piece out below the tracks into its bases, as the gene's strand reads them, with
-      the boxes on them and what each variant changes.
+      the boxes on them and what each variant changes. ``logos`` (names or ids of the genome's
+      motifs) draws each of those motifs as a logo under the bases where it has a site.
+
+    ``effect`` writes in each row of a view how much the row has in that view against what it
+    is compared with (−78 %): the change as a number, where the picture shows it as a colour.
 
     Also answers where things are in the picture, in its pixels, for whoever draws on it: the
     left and right edge of the tracks and the bases they stand for (``x = left + (base - from)
@@ -184,12 +191,25 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
     f_words = _font(9.5 * S)
 
     def place_boxes(t, p: dict) -> tuple[list, int]:
-        """A track's boxes over a panel: each in the first of four lanes with room for it and its words."""
+        """A track's boxes over a panel, and how high their row is: each box in the first of four
+        lanes with room for it and its words; as arcs, a bow from each stretch's start to its end;
+        as points, a pin at each stretch's middle."""
         found = t.boxes.on(chrom)
         scores = [bx["score"] for bx in found if bx["score"] is not None]
         lo_s, hi_s = (min(scores), max(scores)) if scores else (0.0, 0.0)
         placed, ends = [], []
         edge = p["x0"] + p["cols"]
+        if t.draw in ("arcs", "points"):
+            for bx in found:
+                r0, r1 = sorted(((bx["start"] - tss) * strand, (bx["end"] - 1 - tss) * strand))
+                shade = 1.0 if bx["score"] is None or hi_s <= lo_s else (bx["score"] - lo_s) / (hi_s - lo_s)
+                tw = measure.textlength(bx["label"], font=f_words) if bx["label"] else 0
+                if t.draw == "arcs" and r1 >= p["a"] and r0 <= p["b"]:
+                    placed.append((xp(p, r0), xp(p, r1), 0, bx["label"], shade, False, tw))
+                elif t.draw == "points" and p["a"] <= (r0 + r1) / 2 <= p["b"]:
+                    x = xp(p, (r0 + r1) / 2)
+                    placed.append((x, x, 0, bx["label"], shade, bool(tw) and x + 6 * S + tw > edge, tw))
+            return placed, 34 * S
         for bx in sorted(found, key=lambda bx: min((bx["start"] - tss) * strand, (bx["end"] - tss) * strand)):
             r0, r1 = sorted(((bx["start"] - tss) * strand, (bx["end"] - tss) * strand))
             if r1 < p["a"] or r0 > p["b"]:
@@ -209,7 +229,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
             ends[lane] = right
             shade = 1.0 if bx["score"] is None or hi_s <= lo_s else (bx["score"] - lo_s) / (hi_s - lo_s)
             placed.append((x0, x1, lane, bx["label"], shade, on_left, tw))
-        return placed, max(1, len(ends))
+        return placed, max(1, len(ends)) * 13 * S + 2 * S
 
     # genes over the context (the view itself without one), in lanes, each with room for its name
     # beside it (placed in pixels, so names never run into a neighbour)
@@ -247,16 +267,22 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
     # the overview: tracks over the context, a quiet row each
     over = []
     if opens and overview:
-        for t in project.tracks:
-            if overview is not True and t.id not in overview:
+        wanted = [[t.id] for t in project.tracks] if overview is True else [
+            [e] if isinstance(e, str) else list(e) for e in overview]
+        for ids in wanted:
+            found = [t for i in ids for t in project.tracks if t.id == i]
+            if not found:
                 continue
+            t = found[0]
             if t.boxes is not None:
-                placed, n_lanes = place_boxes(t, C)
-                over.append({"t": t, "y": height, "placed": placed, "lanes": n_lanes})
-                height += n_lanes * 13 * S + 8 * S
+                placed, h = place_boxes(t, C)
+                over.append({"t": t, "y": height, "placed": placed, "h": h})
+                height += h + 6 * S
             elif t.store is not None:
-                over.append({"t": t, "y": height, "data": fetch(t, C)})
-                height += OH + 6 * S
+                # others of the same row: drawn as lines over the first, each to its own top
+                more = [(x, fetch(x, C)) for x in found[1:3] if x.store is not None]
+                over.append({"t": t, "y": height, "data": fetch(t, C), "with": more, "h": 58 * S if more else OH})
+                height += over[-1]["h"] + 6 * S
     fan_y = height
     if opens:
         height += 34 * S + 26 * S  # the fans from the context down to the views, and the views' own rulers
@@ -294,9 +320,9 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
         if t.boxes is None:
             continue
         per = [place_boxes(t, p) for p in P]
-        box_lanes = max(n_lanes for _placed, n_lanes in per)
-        box_plan.append({"t": t, "y": height, "lanes": box_lanes, "placed": [placed for placed, _n in per]})
-        height += box_lanes * 13 * S + 8 * S
+        box_h = max(h for _placed, h in per)
+        box_plan.append({"t": t, "y": height, "h": box_h, "placed": [placed for placed, _h in per]})
+        height += box_h + 6 * S
 
     # the DNA of a piece of a view, below it: its bases, the boxes on them, what each variant changes
     pieces: list[dict[str, Any]] = []
@@ -315,8 +341,27 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
             pieces.append({"p": p, "d0": d0, "d1": d1, "letters": letters})
     changed: list[tuple[str, list[dict[int, str]]]] = []  # a variant's name, and per piece {base index: new letter}
     on_pieces: list[tuple[str, list[list]]] = []  # a boxes track's name, and per piece [(first base, last, words)]
+    logo_rows: list[tuple[str, Any, list[list]]] = []  # a motif's name, the motif, and per piece [(first base, strand)]
     piece_y = height
     if pieces:
+        from .motifs import scan
+
+        for name in logos or []:
+            motif = project.genome.motif(name)
+            if motif is None:
+                raise ValueError(f"no motif {name!r} among this genome's motifs")
+            per_piece = []
+            for q in pieces:
+                codes = np.array(["ACGT".find(c) for c in q["letters"]], np.int64)
+                codes[codes < 0] = 4
+                at, strands, scores = scan(codes, motif, p=1e-3, background=project.genome.background)
+                kept: list[tuple[int, int]] = []  # the best sites that do not lie over each other
+                for j in np.argsort(-scores):
+                    if all(abs(int(at[j]) - k[0]) >= motif.width for k in kept):
+                        kept.append((int(at[j]), int(strands[j])))
+                per_piece.append(sorted(kept))
+            if any(per_piece):
+                logo_rows.append((motif.name, motif, per_piece))
         seen = set()
         for t in tracks:
             names = {g["id"]: g["label"] for g in t.store.groups}
@@ -349,6 +394,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
             if any(per_piece):
                 on_pieces.append((t.label, per_piece))
         height += 30 * S + 20 * S + 22 * S + len(on_pieces) * 17 * S + len(changed) * 19 * S + 6 * S
+        height += len(logo_rows) * 34 * S
     height += 8 * S
     marks = []
     for m in project.annotations if annotations is None else annotations:
@@ -475,7 +521,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
         grid[line] = grid[line] * (1 - alpha) + np.array(INK, np.float32) * alpha
         image.paste(Image.fromarray(grid.astype(np.uint8)), (p["x0"], y))
 
-    def label_lines(y: int, lines: list[tuple[str, Any, tuple]], limit: int) -> None:
+    def label_lines(y: int, lines: list[tuple[str, Any, tuple]], limit: int) -> int:
         for text, font, colour in lines:
             words, line = text.split(" "), ""
             for word in words + [None]:
@@ -486,11 +532,37 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                     pen.text((0, y), line, font=font, fill=colour)
                     y += int(font.size * 1.25)
                 line = word or ""
+        return y
 
-    def boxes_row(y: int, n_lanes: int, per_panel: list[tuple[dict, list]]) -> None:
+    def boxes_row(y: int, h: int, per_panel: list[tuple[dict, list]], kind: str | None = None) -> None:
         f_box = _font(9.5 * S)
         for p, placed in per_panel:
-            pen.rectangle([p["x0"], y, p["x0"] + p["cols"], y + n_lanes * 13 * S + 2 * S], fill=WELL)
+            if kind in ("arcs", "points"):
+                # on a layer of the panel's own size: a bow that leaves the panel is cut at its edge
+                layer = Image.new("RGB", (p["cols"], h), WELL)
+                lp = ImageDraw.Draw(layer, "RGBA")
+                base = h - 3 * S
+                for x0, x1, _lane, label, shade, on_left, tw in placed:
+                    ink = (*INK, int(255 * (0.4 + 0.5 * shade)))
+                    a0, a1 = x0 - p["x0"], x1 - p["x0"]
+                    if kind == "arcs":
+                        rise = min(h - 16 * S, max(7 * S, (a1 - a0) * 0.3))
+                        lp.arc([a0, base - rise, max(a1, a0 + 2 * S), base + rise], 180, 360, fill=ink, width=max(2, round(1.4 * S)))
+                        for foot in (a0, a1):
+                            lp.ellipse([foot - 2 * S, base - 2 * S, foot + 2 * S, base + 2 * S], fill=ink)
+                        if label and 0 <= (a0 + a1) / 2 <= p["cols"]:
+                            lx = min(p["cols"] - tw, max(0, (a0 + a1) / 2 - tw / 2))
+                            lp.text((lx, base - rise - 13 * S), label, font=f_box, fill=INK2)
+                    else:
+                        top = base - (0.35 + 0.65 * shade) * (h - 12 * S)
+                        lp.line([(a0, base), (a0, top)], fill=ink, width=max(2, round(1.2 * S)))
+                        lp.ellipse([a0 - 3 * S, top - 3 * S, a0 + 3 * S, top + 3 * S], fill=ink)
+                        if label:
+                            lp.text((a0 - 6 * S - tw if on_left else a0 + 6 * S, top - 6 * S), label, font=f_box, fill=INK2)
+                lp.line([(0, base), (p["cols"], base)], fill=(*INK, 40), width=S)
+                image.paste(layer, (p["x0"], y))
+                continue
+            pen.rectangle([p["x0"], y, p["x0"] + p["cols"], y + h], fill=WELL)
             for x0, x1, lane, label, shade, on_left, tw in placed:
                 top = y + 2 * S + lane * 13 * S
                 pen.rectangle([x0, top, x1, top + 10 * S], fill=(*INK, int(255 * (0.35 + 0.5 * shade))))
@@ -511,9 +583,9 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
     for item in over:
         t, y = item["t"], item["y"]
         if "placed" in item:
-            boxes_row(y, item["lanes"], [(C, item["placed"])])
-            label_lines(y, [(t.label, f_over, INK2)], y + item["lanes"] * 13 * S)
-            over_rows.append({"track": t.id, "what": "overview", "top": y, "bottom": y + item["lanes"] * 13 * S + 2 * S})
+            boxes_row(y, item["h"], [(C, item["placed"])], t.draw)
+            label_lines(y, [(t.label, f_over, INK2)], y + item["h"] - 13 * S)
+            over_rows.append({"track": t.id, "what": "overview", "top": y, "bottom": y + item["h"]})
             continue
         d, groups = item["data"], t.store.groups
         chosen = next((p_ for p_ in plan if p_["t"] is t), None)
@@ -523,12 +595,43 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
             values, name = d["mean"][:, None], "mean" if not t.store.axis else t.store.axis["label"]
         else:
             values, name = d["open"][:, [at or 0]], groups[at or 0]["label"]
+        oh = item["h"]
         most = most_of([d], [C], float(t.store.about.get("high") or 0), lambda _d: values)
         has, v, *_ = columns(d, C, 0, None, None, values=values, changes=False)
-        row(y, C, has, v, v, v, v, most, True, 2, th=OH)
-        scale_mark(y, most, OH)
-        label_lines(y + 2 * S, [(t.label, f_over, INK2), (name, f_small, INK3)], y + OH - 10 * S)
-        over_rows.append({"track": t.id, "what": "overview", "top": y, "bottom": y + OH})
+        row(y, C, has, v, v, v, v, most, True, 2, th=oh)
+        over_rows.append({"track": t.id, "what": "overview", "top": y, "bottom": y + oh})
+        if not item["with"]:
+            scale_mark(y, most, oh)
+            label_lines(y + 2 * S, [(t.label, f_over, INK2), (name, f_small, INK3)], y + oh - 10 * S)
+            continue
+        # the others over it as lines, each to its own top: where they agree, not how much they hold
+        f_key = _font(9.5 * S)
+        keys = [(t.label, (*INK3, 255))]
+        for (other, d2), colour in zip(item["with"], ((120, 60, 150), (20, 120, 110)), strict=False):
+            g2 = other.store.groups
+            chosen2 = next((p_ for p_ in plan if p_["t"] is other), None)
+            at2 = next((i for i, g in enumerate(g2) if g["id"] == (chosen2["compare"] if chosen2 else g2[0]["id"])), 0)
+            values2 = d2["mean"][:, None] if other.store.axis else d2["open"][:, [at2]]
+            most2 = most_of([d2], [C], float(other.store.about.get("high") or 0), lambda _d, values2=values2: values2)
+            has2, v2, *_ = columns(d2, C, 0, None, None, values=values2, changes=False)
+            ys = y + (oh - 1) - np.minimum(v2, most2) / most2 * (oh - 4 * S)
+            run: list[tuple[float, float]] = []
+            for i in range(C["cols"] + 1):
+                if i < C["cols"] and has2[i]:
+                    run.append((C["x0"] + i, float(ys[i])))
+                    continue
+                if len(run) > 1:
+                    pen.line(run, fill=(*colour, 230), width=max(2, round(1.2 * S)), joint="curve")
+                run = []
+            keys.append((other.label, (*colour, 255)))
+        # each one's name in the words' own ink, its mark beside it in the colour it is drawn in
+        ky = y + S
+        for i, (words, colour) in enumerate(keys):
+            if ky > y + oh - 10 * S:
+                break
+            pen.rectangle([0, ky + 4 * S, 7 * S, ky + (8 if i == 0 else 6) * S], fill=colour)
+            ky = label_lines(ky, [("   " + words, f_key, INK2)], y + oh - 10 * S)
+        label_lines(ky, [("each to its own top", f_key, INK3)], y + oh - 10 * S)
 
     if opens:
         # where each view lies in its surroundings, opening out into its tracks below
@@ -618,6 +721,16 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                 r_, rc_ = reference(d, gi)
                 has, v, r, cv, cr = columns(d, p, gi, r_, rc_)
                 row(y, p, has, r if not is_ref else v, v, cv, cr, most, is_ref, full_)
+                inside = (d["rel_open"] >= p["a"]) & (d["rel_open"] <= p["b"])
+                if effect and not is_ref and inside.any() and float(r_[inside].sum()) > 0:
+                    # how much this row holds in this view against what it is compared with
+                    change = 100 * (float(d["open"][inside, gi].sum()) / float(r_[inside].sum()) - 1)
+                    # to the percent; nearly all gone is not all gone: −99.6 %, never a rounded −100 %
+                    digits = 1 if 99.5 <= abs(change) < 100 else 0
+                    said = ("+" if change >= 0.5 else "−" if change <= -0.5 else "") + f"{abs(change):.{digits}f} %"
+                    f_said = _font(10.5 * S, True)
+                    sx = p["x0"] + p["cols"] - pen.textlength(said, font=f_said) - (22 if p is P[-1] else 5) * S
+                    pen.text((sx, y + 3 * S), said, font=f_said, fill=INK2)
             scale_mark(y, most)
             against = "the mean" if compare == "mean" else groups[max(0, gi - 1)]["label"] if compare == ABOVE else next(
                 (x["label"] for x in groups if x["id"] == compare), "")
@@ -627,10 +740,11 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
             y += TH + 7 * S
 
     for item in box_plan:
-        t, y, box_lanes = item["t"], item["y"], item["lanes"]
-        boxes_row(y, box_lanes, list(zip(P, item["placed"], strict=True)))
-        label_lines(y, [(t.label, f_label, INK)], y + box_lanes * 13 * S)
-        layout_rows.append({"track": t.id, "what": "boxes", "top": y, "bottom": y + box_lanes * 13 * S + 2 * S})
+        t, y, box_h = item["t"], item["y"], item["h"]
+        boxes_row(y, box_h, list(zip(P, item["placed"], strict=True)), t.draw)
+        label_lines(y, [(t.label, f_label, INK)], y + box_h - 13 * S)
+        layout_rows.append({"track": t.id, "what": t.draw if t.draw in ("arcs", "points") else "boxes", "top": y,
+                            "bottom": y + box_h})
 
     # marked stretches: a light band over every track, its words above the first
     if marks and layout_rows:
@@ -687,6 +801,36 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                 cell(q, i, y, letter, False)
         pen.text((0, y + 2 * S), "Sequence", font=f_row, fill=INK2)
         y += 22 * S
+        # motifs as logos under the bases they match: a letter as tall as it is certain there
+        LH = 30 * S
+        masks: dict[str, Any] = {}
+        f_glyph = _font(64, True)
+        for letter in "ACGT":
+            drawn = Image.new("L", (96, 96), 0)
+            ImageDraw.Draw(drawn).text((16, 8), letter, font=f_glyph, fill=255)
+            masks[letter] = drawn.crop(drawn.getbbox())
+        for name, motif, per_piece in logo_rows:
+            pen.text((0, y + LH / 2 - 7 * S), name if pen.textlength(name, font=f_row) < G - 8 * S else name[:18] + "…",
+                     font=f_row, fill=INK2)
+            for q, sites in zip(pieces, per_piece, strict=True):
+                wide = max(1, int(q["cw"] - S))
+                for first, on in sites:
+                    table = motif.probabilities if on == 1 else motif.probabilities[::-1, ::-1]
+                    for j in range(motif.width):
+                        chance = np.clip(np.asarray(table[j], np.float64), 1e-6, 1)
+                        chance /= chance.sum()
+                        certain = 2 + float((chance * np.log2(chance)).sum())  # bits: 2 when one base only
+                        yy = float(y + LH)
+                        for k in np.argsort(chance):
+                            tall = chance[k] * certain / 2 * LH
+                            if tall < 1:
+                                continue
+                            size = (wide, max(1, round(tall)))
+                            x = round(q["p"]["x0"] + (first + j) * q["cw"])
+                            image.paste(Image.new("RGB", size, base["ACGT"[k]]), (x, round(yy - tall)),
+                                        masks["ACGT"[k]].resize(size))
+                            yy -= tall
+            y += LH + 4 * S
         for name, per_piece in on_pieces:
             pen.text((0, y), name if pen.textlength(name, font=f_row) < G - 8 * S else name[: 18] + "…", font=f_row, fill=INK2)
             for q, found in zip(pieces, per_piece, strict=True):

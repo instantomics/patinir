@@ -71,7 +71,7 @@ def describe(project: Project) -> dict:
                          chromosomes=s.chromosomes, axis=s.axis, draw=t.draw, full_at=t.full_at,
                          high=s.about.get("high"))
         elif t.boxes is not None:
-            about.update(kind="boxes", count=len(t.boxes))
+            about.update(kind="boxes", count=len(t.boxes), draw=t.draw)
         tracks.append(about)
     start = dict(project.start)
     if "gene" not in start:  # a first gene to open on: the first one a track has
@@ -108,8 +108,11 @@ def search(project: Project, text: str, limit: int = 20) -> list[dict]:
 
 
 def locus(project: Project, gene: str) -> dict:
-    """Where a gene is and which tracks have a window for it. The locus is the first such
-    track's window; a gene no track knows is placed by the genome's genes."""
+    """Where a gene is and which tracks have a window for it. A gene has one zero point: its
+    start in the genome's genes (the canonical transcript's), whatever start each track's model
+    took, so the same number of bases from the start is the same place in every view. The
+    locus is the first track's window, counted from that start; without the genome's genes the
+    first track's own start is the zero point."""
     with_window = []
     for t in project.tracks:
         if t.store is None:
@@ -117,11 +120,17 @@ def locus(project: Project, gene: str) -> dict:
         i = t.store.index(gene)
         if i is not None:
             with_window.append({"track": t.id, **t.store.region(i), "window": list(t.store.window)})
+    known = project.genome.genes.gene(gene) if project.genome.genes is not None else None
     if with_window:
         first = with_window[0]
-        return {"gene": {"id": first["id"], "name": first["symbol"]}, "chrom": first["chrom"], "tss": first["tss"],
-                "strand": first["strand"], "window": first["window"], "tracks": with_window}
-    known = project.genome.genes.gene(gene) if project.genome.genes is not None else None
+        tss, window = int(first["tss"]), list(first["window"])
+        same = known is not None and known["strand"] == first["strand"] and (
+            str(known["chrom"]).removeprefix("chr") == str(first["chrom"]).removeprefix("chr"))
+        if same and int(known["tss"]) != tss:
+            shift = (tss - int(known["tss"])) * int(first["strand"])
+            tss, window = int(known["tss"]), [window[0] + shift, window[1] + shift]
+        return {"gene": {"id": first["id"], "name": first["symbol"]}, "chrom": first["chrom"], "tss": tss,
+                "strand": first["strand"], "window": window, "tracks": with_window}
     if known is None:
         raise HTTPException(404, f"No gene {gene!r} here")
     return {"gene": {"id": known["gene_id"], "name": known["name"]}, "chrom": known["chrom"], "tss": known["tss"],
