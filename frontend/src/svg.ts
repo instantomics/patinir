@@ -29,18 +29,25 @@ function paint(colour: string, what: "fill" | "stroke"): string {
 }
 
 export interface Raster { w: number; h: number; pixels: string }
-export function svgPen(table: Table): { pen: Pen; finish(width: number, height: number): string; rasters: Raster[] } {
+/** How wide a text is, from a table of the font's letter widths (where there is no browser to ask). */
+export function byTable(table: Table): (text: string, font: Font) => number {
+  const metrics = (f: Font) => table[f.bold && f.italic ? "bolditalic" : f.bold ? "bold" : f.italic ? "italic" : "regular"];
+  return (text, font) => {
+    const mt = metrics(font);
+    let units = 0;
+    for (const ch of text) units += mt.widths[String(ch.codePointAt(0))] ?? mt.other;
+    return (units / mt.units) * font.px;
+  };
+}
+/** A pen that writes SVG. `measure`: how wide a text is; `pack`: a picture of pixels as an address
+ *  (`data:image/png;…`); without it the pixels are kept in `rasters` for whoever packs them. */
+export function svgPen(measure: (text: string, font: Font) => number, pack?: (rgba: Uint8ClampedArray, w: number, h: number) => string):
+  { pen: Pen; finish(width: number, height: number, style?: string): string; rasters: Raster[] } {
   const parts: string[] = [];
   const rasters: Raster[] = [];
   let clips = 0;
-  const metrics = (f: Font) => table[f.bold && f.italic ? "bolditalic" : f.bold ? "bold" : f.italic ? "italic" : "regular"];
   const pen: Pen = {
-    width(text, font) {
-      const mt = metrics(font);
-      let units = 0;
-      for (const ch of text) units += mt.widths[String(ch.codePointAt(0))] ?? mt.other;
-      return (units / mt.units) * font.px;
-    },
+    width: measure,
     rect(x, y, w, h, fill) {
       parts.push(`<rect x="${n(x)}" y="${n(y)}" width="${n(Math.max(0, w))}" height="${n(Math.max(0, h))}" ${paint(fill, "fill")}/>`);
     },
@@ -67,8 +74,9 @@ export function svgPen(table: Table): { pen: Pen; finish(width: number, height: 
     },
     raster(rgba, w, h, x, y, dw, dh, smooth = false) {
       if (!w || !h) return;
-      rasters.push({ w, h, pixels: base64(rgba) });
-      parts.push(`<image x="${n(x)}" y="${n(y)}" width="${n(dw)}" height="${n(dh)}" preserveAspectRatio="none" image-rendering="${smooth ? "optimizeQuality" : "optimizeSpeed"}" href="@@${rasters.length - 1}@@"/>`);
+      if (!pack) rasters.push({ w, h, pixels: base64(rgba) });
+      const href = pack ? pack(rgba, w, h) : `@@${rasters.length - 1}@@`;
+      parts.push(`<image x="${n(x)}" y="${n(y)}" width="${n(dw)}" height="${n(dh)}" preserveAspectRatio="none" image-rendering="${smooth ? "optimizeQuality" : "optimizeSpeed"}" href="${href}"/>`);
     },
     clip(x, y, w, h, body) {
       const id = `c${++clips}`;
@@ -79,15 +87,15 @@ export function svgPen(table: Table): { pen: Pen; finish(width: number, height: 
   };
   return {
     pen, rasters,
-    finish: (width, height) =>
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${n(width)}" height="${n(height)}" viewBox="0 0 ${n(width)} ${n(height)}" font-family="${FAMILY}" text-rendering="geometricPrecision">${parts.join("")}</svg>`,
+    finish: (width, height, style = "") =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${n(width)}" height="${n(height)}" viewBox="0 0 ${n(width)} ${n(height)}" font-family="${FAMILY}" text-rendering="geometricPrecision">${style ? `<style>${style}</style>` : ""}${parts.join("")}</svg>`,
   };
 }
 
 /** What Python calls: the model as `model.py` made it, how wide and how dense, and the font's table. */
 export function picture(model: string, how: string, table: string): string {
   const said = JSON.parse(how) as How & { dark?: boolean };
-  const made = svgPen(JSON.parse(table) as Table);
+  const made = svgPen(byTable(JSON.parse(table) as Table));
   const layout = draw(made.pen, read(JSON.parse(model)), { ...said, palette: said.dark ? DARK : LIGHT });
   return JSON.stringify({ svg: made.finish(layout.width, layout.height), layout, rasters: made.rasters });
 }

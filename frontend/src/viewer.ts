@@ -8,7 +8,8 @@
 // wheel or a pinch, and moved by dragging or scrolling sideways.
 import { get, type Change, type Found, type MotifInfo, type ProjectInfo, type TrackInfo } from "./api";
 import { DARK, LIGHT, draw, read, type Layout, type Model, type Placed, type Span, type Stretch } from "./draw";
-import { canvasPen } from "./pens";
+import { canvasPen, lettersCss, pixelsUrl } from "./pens";
+import { svgPen } from "./svg";
 
 type Hit = { kind: "context" | "panel" | "piece"; i: number; box: Placed };
 
@@ -192,7 +193,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     const theme = document.documentElement.dataset.theme;
     return theme === "dark" || (theme !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
   };
-  const widthNow = () => Math.max(480, Math.round(stage.clientWidth));
+  const widthNow = () => Math.max(320, Math.round(stage.clientWidth));
 
   // ---- open stretches side by side: the window along them -------------------------------------
   const total = () => (model?.joined ? model.panels.reduce((u, [a, b]) => u + (b - a), 0) : 0);
@@ -226,18 +227,22 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     return [from, from + fits];
   };
 
+  /** How the drawing is asked for what is here now. */
+  function saidNow(dens: number, dark_: boolean) {
+    const same = !model!.joined && views.length === model!.panels.length;
+    return {
+      width: widthNow(), dens, palette: dark_ ? DARK : LIGHT,
+      panels: model!.joined ? shownOf() : same ? views : undefined,
+      context: same && model!.opens && context ? context : undefined,
+      most: model!.joined && along[1] - along[0] >= total() - 1 ? OPEN_SCALE : undefined,
+    };
+  }
   /** Draw what is here now: the model as it was last read, at the stretches as they are now. */
   function paint(): void {
     if (!model) return;
     const width = widthNow();
     const ratio = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
-    const same = !model.joined && views.length === model.panels.length;
-    const said = {
-      width, dens: ratio >= 1.5 ? 2 : 1, palette: dark() ? DARK : LIGHT,
-      panels: model.joined ? shownOf() : same ? views : undefined,
-      context: same && model.opens && context ? context : undefined,
-      most: model.joined && along[1] - along[0] >= total() - 1 ? OPEN_SCALE : undefined,
-    };
+    const said = saidNow(ratio >= 1.5 ? 2 : 1, dark());
     const once = () => {
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       layout = draw(pen, model!, said);
@@ -266,7 +271,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
       const raw = await get("model", {
         gene, figure: named, view: place1 ?? (open ? "" : told(views)), context: !open && context ? told([context]) : "",
         dna: told(dna), ...kept, ref: packed(refs), draw: packed(draws), scale: packed(fulls), motifs: chosen.join(","),
-        open: open ? "true" : "false", bins: Math.round(widthNow() * (ratio >= 1.5 ? 2 : 1)), pad: 0.5,
+        open: open ? "true" : "false", bins: Math.round(Math.max(480, widthNow()) * (ratio >= 1.5 ? 2 : 1)), pad: 0.5,
       });
       if (mine !== asked) return;
       const before = model;
@@ -589,6 +594,66 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
       hereChips([]);
       void fetchModel();
     };
+
+  // ---- taking what is shown away: as a file, or as a figure a text can show ---------------------
+  const save = (blob: Blob, name: string): void => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  $("save-png").onclick = () => {
+    if (model) cv.toBlob((blob) => blob && save(blob, `${model!.gene}.png`), "image/png");
+  };
+  $("save-svg").onclick = async () => {
+    if (!model) return;
+    // the same drawing through the pen that writes SVG, on white, with its letters inside it
+    const made = svgPen(pen.width, pixelsUrl);
+    const laid = draw(made.pen, model, saidNow(2, false));
+    save(new Blob([made.finish(laid.width, laid.height, await lettersCss())], { type: "image/svg+xml" }), `${model.gene}.svg`);
+  };
+  /** a stretch (from the gene's start) as the genome's own positions: what a figure is best told */
+  const placeOf = ([a, b]: Span): string => {
+    const m = model!;
+    const [from, to] = m.strand === 1 ? [m.tss + a + 1, m.tss + b] : [m.tss - b + 2, m.tss - a + 1];
+    return `${m.chrom}:${Math.round(from)}-${Math.round(to)}`;
+  };
+  /** What is shown now, as a figure a view's file can keep. */
+  const figureNow = (): Record<string, unknown> => {
+    const m = model!;
+    const said: Record<string, unknown> = {};
+    const label = (id: string) => m.tracks.find((t) => t.id === id)?.label ?? id;
+    if (m.joined) {
+      said.context = placeOf(m.window);
+      said.views = shownOf().slice(0, 6).map(placeOf);
+    } else {
+      if (m.opens && context) said.context = placeOf(context);
+      said.views = views.map(placeOf);
+    }
+    if (dna.length) said.dna = dna.map(placeOf);
+    if (m.overview.length) said.overview = m.overview.map((row) => (row.length > 1 ? row.map(label) : label(row[0])));
+    const shown = m.tracks.filter((t) => t.shown);
+    if (shown.length < m.tracks.length) said.show = shown.map((t) => t.label);
+    if (chosen.length) said.motifs = chosen.map((id) => project.motifs.find((x) => x.id === id)?.name ?? id);
+    const only = m.logos.filter((l) => !chosen.includes(l.id)).map((l) => l.name);
+    if (only.length) said.logos = only;
+    if (m.effect) said.effect = true;
+    return said;
+  };
+  $("keep-btn").onclick = () => {
+    if (!model) return;
+    const said = figureNow();
+    if (window.self !== window.top) {
+      // a host that keeps views (it knows the view's file): it asks for the name and keeps it
+      window.parent.postMessage({ source: "patinir", kind: "keep-figure", gene: model.gene, figure: said }, "*");
+      return;
+    }
+    $("kept-text").textContent = ["figures:", "  my-figure:", ...Object.entries(said).map(([k, v]) => `    ${k}: ${JSON.stringify(v)}`)].join("\n");
+    $("kept").hidden = false;
+  };
+  $("kept-copy").onclick = () => void navigator.clipboard?.writeText($("kept-text").textContent ?? "");
+  $("kept-close").onclick = () => ($("kept").hidden = true);
 
   // genes: go to one, and the ones looked at
   finder<Found>($<HTMLInputElement>("gene"), $("gene-menu"), (text) => get<Found[]>("search", { q: text }),

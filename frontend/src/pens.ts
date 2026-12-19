@@ -25,6 +25,29 @@ export async function letters(): Promise<void> {
   }
 }
 
+/** The drawing's letters as CSS that carries them (for an SVG to keep: it reads no font from elsewhere). */
+export async function lettersCss(): Promise<string> {
+  const faces: [string, string, string][] = [[regular, "normal", "normal"], [bold, "bold", "normal"], [italic, "normal", "italic"], [boldItalic, "bold", "italic"]];
+  const out: string[] = [];
+  for (const [url, weight, style] of faces) {
+    const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    out.push(`@font-face{font-family:"Patinir Sans";font-weight:${weight};font-style:${style};src:url(data:font/ttf;base64,${btoa(binary)}) format("truetype")}`);
+  }
+  return out.join("");
+}
+/** Pixels as a PNG's address (`data:image/png;…`), for a picture inside an SVG. */
+export function pixelsUrl(rgba: Uint8ClampedArray, w: number, h: number): string {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const pixels = new ImageData(w, h);
+  pixels.data.set(rgba);
+  c.getContext("2d")!.putImageData(pixels, 0, 0);
+  return c.toDataURL("image/png");
+}
+
 /** A pen on a canvas. The context is already scaled to the screen's pixels: the drawing's own units
  *  are the page's. */
 export function canvasPen(ctx: CanvasRenderingContext2D): Pen {

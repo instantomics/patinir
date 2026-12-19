@@ -235,11 +235,25 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     if project.genome.genes is not None:
         reach = (cb - ca) * pad
         g0, g1 = (tss + ca - reach, tss + cb + reach) if strand == 1 else (tss - cb - reach, tss - ca + reach)
-        for g in project.genome.genes.overlapping(chrom, max(0, math.floor(g0)), math.ceil(g1) + 1):
+        lo_g, hi_g = max(0, math.floor(g0)), math.ceil(g1) + 1
+        found = project.genome.genes.overlapping(chrom, lo_g, hi_g)
+        # where a gene's other transcripts start (not asked of a stretch crowded with genes)
+        others: dict[str, set[int]] = {}
+        if len(found) <= 60:
+            for t_ in project.genome.genes.overlapping(chrom, lo_g, hi_g, canonical=False):
+                if not t_["canonical"]:
+                    others.setdefault(t_["gene_id"], set()).add(t_["start"] if t_["strand"] == 1 else t_["end"])
+        for g in found:
             a, b = sorted((rel(g["start"]), rel(g["end"])))
+            own = g["start"] if g["strand"] == 1 else g["end"]
             genes.append({"name": g["name"], "a": a, "b": b, "forward": g["strand"] * strand == 1,
                           "opened": g["name"] == where["gene"]["name"],
-                          "exons": [sorted((rel(e0), rel(e1))) for e0, e1 in g["exons"]]})
+                          "exons": [sorted((rel(e0), rel(e1))) for e0, e1 in g["exons"]],
+                          "starts": sorted(rel(s) for s in others.get(g["gene_id"], ()) if abs(s - own) > 5)[:40]})
+    # where each track's model put the gene's start, when that is not where the genome's genes put it
+    labels = {t.id: t.label for t in project.tracks}
+    starts = [{"at": rel(int(r["tss"])), "label": labels.get(r["track"], "")} for r in where.get("tracks", [])
+              if abs(rel(int(r["tss"]))) > 5]
 
     marks = []
     for m in project.annotations if annotations is None else annotations:
@@ -369,7 +383,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
 
     return {"gene": where["gene"]["name"], "chrom": chrom, "tss": tss, "strand": strand, "genome": project.genome.name,
             "window": list(window), "context": [ca, cb], "opens": opens, "joined": joined, "sites": site_rows,
-            "counts": counts,
+            "counts": counts, "starts": starts,
             "panels": [list(s) for s in spans], "overview": rows, "tracks": tracks, "genes": genes, "marks": marks,
             "pieces": pieces, "changed": changed, "on_pieces": on_pieces, "logos": logo_rows, "effect": bool(effect),
             "sequence": project.genome.sequence is not None}

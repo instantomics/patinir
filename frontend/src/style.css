@@ -161,3 +161,7 @@ canvas.pick { cursor: pointer; }
 .here { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .here:has(#here-btn[hidden]) { display: none; }
 .chip[aria-pressed="true"] { opacity: .5; }
+.tools { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.kept { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--rule); border-radius: 6px; padding: 8px 10px; }
+.kept[hidden] { display: none; }
+.kept pre { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

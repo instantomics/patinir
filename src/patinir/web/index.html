@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>patinir</title>
-    <script type="module" crossorigin src="./assets/patinir-CjyxG5HT.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/patinir-oBs9CzsT.css">
+    <script type="module" crossorigin src="./assets/patinir-BrNeh56V.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/patinir-Bo2sHKzJ.css">
   </head>
   <body>
     <main class="wrap">
@@ -15,8 +15,21 @@
           <div class="menu" id="gene-menu" hidden></div>
         </div>
         <div class="recent" id="recent" role="group" aria-label="Genes looked at"></div>
-        <button type="button" class="btn right" id="fig-reset">The gene</button>
+        <span class="tools right">
+          <button type="button" class="btn" id="keep-btn" title="What is shown now, as a figure a text can show">Keep as a figure</button>
+          <button type="button" class="btn" id="save-svg" title="Save what is shown as SVG (sharp at any size)">SVG</button>
+          <button type="button" class="btn" id="save-png" title="Save what is shown as a PNG">PNG</button>
+          <button type="button" class="btn" id="fig-reset">The gene</button>
+        </span>
       </header>
+      <div class="kept" id="kept" hidden>
+        <span class="lab">Put this under <code>figures:</code> in the view's file, with a name of your own</span>
+        <pre id="kept-text"></pre>
+        <span class="tools">
+          <button type="button" class="btn" id="kept-copy">Copy</button>
+          <button type="button" class="btn" id="kept-close" aria-label="Close">×</button>
+        </span>
+      </div>
 
       <section class="controls" aria-label="What to show">
         <div class="refs" id="refs"></div>

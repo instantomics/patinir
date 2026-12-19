@@ -50,7 +50,11 @@ export interface Track {
   groups?: Group[]; axis?: { label: string; low: string; high: string } | null; unit?: string;
   compare?: string; full?: number; high?: number; panels?: Stretch[]; over?: Stretch | null; items?: Box[];
 }
-export interface Gene { name: string; a: number; b: number; forward: boolean; opened: boolean; exons: Span[] }
+export interface Gene {
+  name: string; a: number; b: number; forward: boolean; opened: boolean; exons: Span[];
+  /** where its other transcripts start */
+  starts?: number[];
+}
 export interface Piece {
   panel: number; from: number; to: number; letters: string; chrom: string; start: number; end: number;
   /** how much each base counts (a table of values per base): a row a track */
@@ -70,6 +74,8 @@ export interface Model {
   sites: { id: string; name: string; panels: [number, number, number][][] }[];
   /** where the bases that count are, over each view (0 to 1 a column) */
   counts: ({ from: number; to: number; title: string; values: number[] } | null)[];
+  /** where a track's model put the gene's start, when not where the genome's genes put it */
+  starts?: { at: number; label: string }[];
 }
 export interface Placed { left: number; right: number; from: number; to: number; top: number; bottom: number }
 export interface Layout {
@@ -289,7 +295,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const pal = how.palette ?? LIGHT;
   const S = Math.max(1, Math.round(how.dens ?? 2));
   const W = how.width;
-  const G = W < 620 ? 124 : 150;
+  const G = W < 480 ? 96 : W < 620 ? 124 : 150;
   const total = W - G - 1;
   const between = 14;
   const spans = how.panels ?? m.panels;
@@ -455,13 +461,29 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const fanY = height;
   if (m.opens) height += 34 + 26;  // the fans from the context down to the views, and the views' own rulers
 
-  type Plan = { t: Track; y: number; first: number; strips: number[]; sh: number };
+  type Plan = { t: Track; y: number; first: number; strips: number[]; sh: number; stacked: boolean };
   const plan: Plan[] = [];
+  const f_track: Font = { px: 10.5, bold: true };
+  /** what a track's colours say (legend): its words, left to right */
+  const legendWords = (t: Track): [string, string, string, string] => {
+    const groups = t.groups!;
+    const full = t.axis ? 2 : t.full!;
+    const name = t.compare === "mean" ? "the mean" : t.compare === "above" ? "the row above" : (groups.find((g) => g.id === t.compare) ?? groups[0]).label;
+    return [t.axis ? `more open towards ${t.axis.low}` : `less than ${name}`, full === 2 ? "½×" : full === 4 ? "¼×" : full === 8 ? "⅛×" : `1/${full}×`,
+      `${full}×`, t.axis ? `towards ${t.axis.high}` : "more"];
+  };
+  const legendWidth = (t: Track): number => {
+    if (!t.axis && t.groups!.length < 2) return 0;
+    const [left, less, more, right] = legendWords(t);
+    return pen.width(left, f_small) + pen.width(less, f_num) + pen.width(more, f_num) + pen.width(right, f_small) + 70 + 24;
+  };
   for (const t of tracks) {
     const groups = t.groups!;
     const n = groups.length;
-    if (several) height += 16;
-    const item: Plan = { t, y: height, first: 0, strips: [], sh: SH };
+    // a track's name and what its colours say share a line, unless the drawing is too narrow for both
+    const stacked = several && pen.width(t.label, f_track) + legendWidth(t) + 14 > W;
+    if (several) height += stacked ? 30 : 16;
+    const item: Plan = { t, y: height, first: 0, strips: [], sh: SH, stacked };
     if (t.draw === "axis") height += TH + 5 + BAND + 8;
     else if (t.draw === "band") {
       item.first = Math.max(0, groups.findIndex((g) => g.id === t.compare));
@@ -512,10 +534,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     const groups = t.groups!;
     const full = t.axis ? 2 : t.full!;
     if (!t.axis && groups.length < 2) return;
-    const name = t.compare === "mean" ? "the mean" : t.compare === "above" ? "the row above" : (groups.find((g) => g.id === t.compare) ?? groups[0]).label;
-    const left = t.axis ? `more open towards ${t.axis.low}` : `less than ${name}`;
-    const right = t.axis ? `towards ${t.axis.high}` : "more";
-    const less = full === 2 ? "½×" : full === 4 ? "¼×" : full === 8 ? "⅛×" : `1/${full}×`;
+    const [left, less, , right] = legendWords(t);
     let x = W - pen.width(right, f_small);
     T(x, y, right, f_small, INK2);
     x -= 6 + pen.width(`${full}×`, f_num);
@@ -581,6 +600,21 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
         if (x1 >= G && x0 <= W) pen.rect(Math.max(G, x0), y - 4, Math.max(1, Math.min(W - 1, x1) - Math.max(G, x0)), 8, colour);
       }
       if (text) T(tx, y - 7, text, g.opened ? f_geneBold : f_gene, g.opened ? INK : INK2);
+      // its other starts: a short tick above its line for each of its other transcripts
+      for (const s of g.starts ?? []) {
+        const x = cx(s);
+        if (x >= G && x <= W - 1) pen.line([[x, y - 7], [x, y - 2]], g.opened ? INK2 : INK3, 1);
+      }
+      // where a model of a track took the gene to start: a tick below the line, once a place
+      if (g.opened) {
+        const seen: number[] = [];
+        for (const s of m.starts ?? []) {
+          const x = cx(s.at);
+          if (x < G || x > W - 1 || seen.some((o) => Math.abs(o - x) < 2)) continue;
+          seen.push(x);
+          pen.line([[x, y + 2], [x, y + 8]], css([120, 60, 150]), 1.5);
+        }
+      }
     }
   });
   if (lanes.length) T(0, geneY + 1, "Genes", f_small, INK3);
@@ -755,7 +789,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     const most = mostOf(datas, P, t.high ?? 0);
     const colourRef = Math.max(most, (t.high ?? 0) / 3);
     if (several) {
-      T(0, y - 15, t.label, { px: 10.5, bold: true }, INK2);
+      T(0, y - (item.stacked ? 29 : 15), t.label, f_track, INK2);
       legend(t, y - 16);
     }
     /** the group a row is compared with, as a position's value (on the positions kept for the landscape and for the change) */
