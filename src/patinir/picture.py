@@ -841,7 +841,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                     pen.rectangle([x0, y + 2 * S, x1, y + 5 * S], fill=(*INK, 200))
                     if words:
                         lw = pen.textlength(words, font=f_mono)
-                        tx = max(told, (x0 + x1) / 2 - lw / 2)
+                        tx = max(told, min(right - lw, (x0 + x1) / 2 - lw / 2))
                         if tx + lw > right:  # no room left beside its neighbours' words: the bar alone
                             continue
                         pen.text((tx, y + 5 * S), words, font=f_mono, fill=INK2)
