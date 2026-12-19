@@ -33,6 +33,15 @@ def main(argv: list[str] | None = None) -> int:
                      '\'{"Hep_PV": 0, "Hep_Mid": 0.5, "Hep_CV": 1}\'')
     chd.add_argument("--axis", help='that axis: its name and its two ends, "Lobule position,portal,central"')
 
+    rates = kinds.add_parser("rates", help="from a model's rates per bin, cell type and axis position (rates.parquet)")
+    rates.add_argument("rates", help="rates.parquet")
+    rates.add_argument("bed", help="the BED of transcription starts the model was given")
+    rates.add_argument("out", help="a folder: a store a cell type is written in it")
+    rates.add_argument("--genome", required=True, help="the genome's name, e.g. GRCm39")
+    rates.add_argument("--labels", help='the cell types\' names as JSON: \'{"endothelial": "Sinusoidal endothelium"}\'')
+    rates.add_argument("--axis", help='the axis of the cell types that have one: its name and its two ends, '
+                       '"Zonation,portal,central"')
+
     serve = sub.add_parser("serve", help="the viewer on a project file or one store")
     serve.add_argument("what")
     serve.add_argument("--genome", help="a genome folder (sequence, genes, motifs), for one store")
@@ -46,6 +55,15 @@ def main(argv: list[str] | None = None) -> int:
         annotation = Annotation.from_gtf(args.gtf)
         annotation.save(args.out)
         print(f"{len(annotation):,} transcripts -> {args.out}")
+    elif args.command == "convert" and args.kind == "rates":
+        from .rates import convert as from_rates
+
+        made = from_rates(
+            args.rates, args.bed, args.out, args.genome, labels=json.loads(args.labels) if args.labels else None,
+            axis=dict(zip(("label", "low", "high"), (x.strip() for x in args.axis.split(",")), strict=True)) if args.axis else None,
+            progress=lambda cell_type, name: print(f"{cell_type}: {name}", file=sys.stderr, flush=True))
+        for cell_type, path in made.items():
+            print(f"{cell_type}: {path} ({path.stat().st_size / 1e6:.0f} MB)")
     elif args.command == "convert":
         from .chromatinhd import convert as from_chromatinhd
         from .genes import Annotation

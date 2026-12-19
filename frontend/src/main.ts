@@ -708,7 +708,7 @@ function references(): void {
   const same = (a: TrackInfo, b: TrackInfo) => !a.axis && !b.axis && a.groups?.length === b.groups?.length && a.groups.every((g, i) => g.id === b.groups[i].id);
   const led = new Map<string, TrackInfo[]>();
   for (const t of project.tracks) {
-    if (!t.groups?.length || t.axis) continue;
+    if ((t.groups?.length ?? 0) < 2 || t.axis) continue; // one group, or an axis: nothing to choose
     const leader = project.tracks.find((x) => led.has(x.id) && same(x, t));
     if (leader) {
       led.get(leader.id)!.push(t);
@@ -716,7 +716,7 @@ function references(): void {
     }
     led.set(t.id, [t]);
   }
-  const all = project.tracks.filter((t) => t.groups?.length && !t.axis).length;
+  const all = project.tracks.filter((t) => (t.groups?.length ?? 0) > 1 && !t.axis).length;
   for (const t of project.tracks) {
     if (!led.has(t.id)) continue;
     const with_ = led.get(t.id)!;
@@ -975,6 +975,8 @@ function showTip(x: number, y: number): void {
     const under = layout.strips.find((st) => st.track === t.info.id && y >= st.y0 && y < st.y1)?.gi;
     t.info.groups.forEach((g, gi) => {
       if (!few && gi !== under && !isReference(t.info, scene.ref[t.info.id], gi)) return;
+      // along an axis of many steps: its two ends here, the curve below says the rest
+      if (t.info.axis && t.info.groups.length > 4 && gi !== 0 && gi !== t.info.groups.length - 1) return;
       const value = f.values[gi][i];
       const r = refValues(f, t.info, scene.ref[t.info.id], gi)[i];
       let ratio = "";
@@ -999,7 +1001,8 @@ function showTip(x: number, y: number): void {
     const values = t.info.groups.map((_, gi) => f.values[gi][i]);
     const most = Math.max(0.3, ...values);
     const at = t.info.groups.map((g, gi) => `${(6 + (g.position ?? gi / Math.max(1, values.length - 1)) * 138).toFixed(1)},${(32 - (values[gi] / most) * 26).toFixed(1)}`);
-    html += `<svg width="150" height="48" viewBox="0 0 150 48" style="display:block;margin-top:6px"><polyline points="${at.join(" ")}" fill="none" stroke="currentColor" stroke-width="1.5"/>` +
+    if (scene.tracks.length > 1) html += `<div class="sites" style="margin-top:6px">${esc(t.info.label)}</div>`;
+    html += `<svg width="150" height="48" viewBox="0 0 150 48" style="display:block;margin-top:2px"><polyline points="${at.join(" ")}" fill="none" stroke="currentColor" stroke-width="1.5"/>` +
       at.map((p) => `<circle cx="${p.split(",")[0]}" cy="${p.split(",")[1]}" r="2.4" fill="currentColor"/>`).join("") +
       `<text x="6" y="46" font-size="10" fill="currentColor" opacity=".6">${esc(axis.low)}</text><text x="144" y="46" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">${esc(axis.high)}</text></svg>`;
   }

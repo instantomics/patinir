@@ -38,6 +38,10 @@ chromatinhd = [
     "pandas",
     "numcodecs",
 ]
+# reading a model's rates (rates.parquet)
+rates = [
+    "pyarrow",
+]
 dev = [
     "fastapi>=0.116",
     "httpx>=0.28",
