@@ -353,10 +353,13 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const f_row: Font = { px: 10.5 };
   /** a text whose top is at y */
   const T = (x: number, y: number, text: string, font: Font, fill: string) => pen.text(x, y + font.px * 0.93, text, font, fill);
-  const TH = 54;
-  const BAND = 34;
+  // heights: a row, the band of an axis, a thin band, a row of the overview; a fan to the views, one to the bases
+  const TH = 44;
+  const BAND = 28;
   const SH = 9;
-  const OH = 38;
+  const OH = 34;
+  const FAN = 24;
+  const PFAN = 20;
   const tracks = m.tracks.filter((t) => t.kind === "values" && t.shown);
   const several = tracks.length > 1;
   const byId = new Map(m.tracks.map((t) => [t.id, t]));
@@ -421,7 +424,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   };
 
   // ---- where everything goes ----------------------------------------------------------------
-  let height = 72;
+  let height = 64;
   // genes over the context (the view itself without one), in lanes, each with room for its name
   const f_gene: Font = { px: 10.5, italic: true };
   const f_geneBold: Font = { px: 10.5, bold: true, italic: true };
@@ -481,15 +484,55 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       }
     }
   const fanY = height;
-  if (m.opens) height += 34 + 26;  // the fans from the context down to the views, and the views' own rulers
-  // a view that shows a named region is headed with its name: the same name in every figure
-  const heads = P.map((p) => regs.filter((r) => Math.min(r.b, p.b) - Math.max(r.a, p.a) >= 0.6 * (r.b - r.a)));
-  const headed = m.opens && !m.joined && heads.some((h) => h.length > 0);
-  if (headed) height += 16;
+  if (m.opens) height += FAN + 26;  // the fans from the context down to the views, and the views' own rulers
+  // a view that shows named regions has them over it: a bar where each lies with its name on it
+  // (and what it is, where there is room): the same name in every figure
+  const headed = m.opens && !m.joined && P.some((p) => regs.some((r) => r.b >= p.a && r.a <= p.b));
+  if (headed) height += 20;
   // the genes again, cut to each view: close in, where a gene starts, where its exons end and
-  // where it starts and stops being read into protein
+  // where it starts and stops being read into protein. Names go over the line, or under it when
+  // another name is in the way there: the row is only as tall as that needs.
+  type Named = { x: number; tx: number; words: string; colour: string; font: Font; side: number };
+  const landmarks = (p: P): Named[] => {
+    const edge = p.x0 + p.cols;
+    const said: [number, number][][] = [[], []];
+    const out: Named[] = [];
+    const name = (rel: number, words: string, colour: string, font: Font = f_words): void => {
+      if (rel < p.a || rel > p.b) return;
+      const x = xp(p, rel);
+      const tw = pen.width(words, font);
+      const tx = Math.min(edge - tw, Math.max(p.x0, x - tw / 2));
+      const side = said.findIndex((taken) => !taken.some(([u, w]) => tx < w + 5 && tx + tw > u - 5));
+      if (side < 0) return;
+      said[side].push([tx, tx + tw]);
+      out.push({ x, tx, words, colour, font, side });
+    };
+    for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
+      if (g.b < p.a || g.a > p.b) continue;
+      const colour = g.opened ? INK : INK2;
+      const whose = g.opened ? "" : `${g.name} `;
+      name(g.forward ? g.a : g.b, `${whose}TSS`, colour, { px: 9.5, bold: true });
+      if (g.cds?.length) {
+        const from = Math.min(...g.cds.map((c) => c[0]));
+        const to = Math.max(...g.cds.map((c) => c[1]));
+        // where it starts and stops being read into protein, as people say them
+        name(g.forward ? from : to, `${whose}AUG`, colour);
+        name(g.forward ? to : from, `${whose}stop`, colour);
+      }
+      // where an exon ends and the next begins, each once
+      const exons = [...g.exons].sort((u, w) => (g.forward ? u[0] - w[0] : w[0] - u[0]));
+      exons.forEach(([e0, e1], k) => {
+        const [first, last] = g.forward ? [e0, e1] : [e1, e0];
+        if (k > 0) name(first, `${whose}exon ${k + 1}`, INK3);
+        if (k < exons.length - 1) name(last, `${whose}exon ${k + 1} ends`, INK3);
+      });
+    }
+    return out;
+  };
   const cutY = m.opens && !m.joined && P.some((p) => m.genes.some((g) => g.b >= p.a && g.a <= p.b)) ? height : -1;
-  if (cutY >= 0) height += 46;
+  const cutNames = cutY >= 0 ? P.map(landmarks) : [];
+  const cutH = cutNames.some((names) => names.some((q) => q.side === 1)) ? 42 : 30;
+  if (cutY >= 0) height += cutH;
 
   type Plan = { t: Track; y: number; first: number; strips: number[]; sh: number; stacked: boolean };
   const plan: Plan[] = [];
@@ -520,11 +563,11 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       item.strips = groups.map((_g, i) => i).filter((i) => i !== item.first || t.compare === "mean");
       item.sh = n > 40 ? 5 : SH;
       height += TH + 5 + item.strips.length * (item.sh + (n > 40 ? 0 : 1)) + 8;
-    } else height += n * (TH + 7);
+    } else height += n * (TH + 5);
     plan.push(item);
   }
   let regionsIn: { y: number; h: number; placed: Put[][] } | null = null;
-  if (regs.length && P.some((p) => regs.some((r) => r.b >= p.a && r.a <= p.b))) {
+  if (!headed && regs.length && P.some((p) => regs.some((r) => r.b >= p.a && r.a <= p.b))) {
     const per = P.map((p) => placeBoxes(regionTrack(false), p));
     regionsIn = { y: height, h: Math.max(...per.map((x) => x.h)), placed: per.map((x) => x.placed) };
     height += regionsIn.h + 6;
@@ -552,7 +595,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const perBase = pieces.find((q) => q.values)?.values ?? null;
   const IH = 30;
   if (pieces.length)
-    height += 30 + 20 + 22 + m.on_pieces.length * 17 + m.changed.length * 19 + 6 + m.logos.length * 34
+    height += PFAN + 20 + 22 + m.on_pieces.length * 17 + m.changed.length * 19 + 6 + m.logos.length * 26
       + (perBase ? 18 + perBase.tracks.length * IH : 0);
   height += 8;
 
@@ -561,9 +604,9 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
 
   // ---- the drawing ---------------------------------------------------------------------------
   pen.rect(0, 0, W, height, css(pal.paper));
-  T(0, 4, m.gene, f_name, INK);
+  T(0, 1, m.gene, f_name, INK);
   const [lo, hi] = m.strand === 1 ? [m.tss + ca, m.tss + cb] : [m.tss - cb, m.tss - ca];
-  T(0, 30, `${m.chrom}:${Math.trunc(lo).toLocaleString("en-US")}–${Math.trunc(hi).toLocaleString("en-US")} · ${m.genome} · in the direction of ${m.gene}`, f_small, INK3);
+  T(0, 25, `${m.chrom}:${Math.trunc(lo).toLocaleString("en-US")}–${Math.trunc(hi).toLocaleString("en-US")} · ${m.genome} · in the direction of ${m.gene}`, f_small, INK3);
 
   /** what a track's colours say, at the right end of a line: compared with what, and the change at which the colour is full */
   const legend = (t: Track, y: number): void => {
@@ -589,7 +632,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     x -= 6 + pen.width(left, f_small);
     T(x, y, left, f_small, INK2);
   };
-  if (plan.length && !several) legend(plan[0].t, 8);
+  if (plan.length && !several) legend(plan[0].t, 6);
 
   /** a line over a panel with ticks, each with how far it is from the gene's start */
   const ruler = (y: number, p: P): void => {
@@ -620,7 +663,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     }
     pen.polygon([...left, ...right.reverse()], css(pal.ink, alpha));
   };
-  const ry = 68;
+  const ry = 60;
   ruler(ry, C);
   T(0, ry - 17, "from the start", f_small, INK3);
 
@@ -828,26 +871,36 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   let contextBox: Placed | null = null;
   if (m.opens) {
     // where each view lies in its surroundings, opening out into its tracks below
-    const vy = fanY + 34 + 20 + (headed ? 16 : 0);
+    const vy = fanY + FAN + 20 + (headed ? 20 : 0);
     if (headed)
-      P.forEach((p, k) => {
-        // its regions' names, in bold, and what the first of them is, as far as there is room
-        if (!heads[k].length) return;
+      for (const p of P) {
+        const hy = fanY + FAN + 2;
         const f_head: Font = { px: 11, bold: true };
-        const names = heads[k].map((r) => r.name).join(", ");
-        let what = heads[k].length === 1 ? heads[k][0].label : "";
-        while (what.length > 1 && pen.width(names, f_head) + 6 + pen.width(what, f_small) > p.cols) what = `${what.slice(0, -2).trimEnd()}…`;
-        if (what.length <= 1) what = "";
-        const wide = pen.width(names, f_head) + (what ? 6 + pen.width(what, f_small) : 0);
-        const x = p.x0 + Math.max(0, (p.cols - wide) / 2);
-        T(x, fanY + 36, names, f_head, INK);
-        if (what) T(x + pen.width(names, f_head) + 6, fanY + 36.5, what, f_small, INK2);
-      });
+        let told = p.x0;  // where the words before these end
+        for (const r of [...regs].sort((u, w) => u.a - w.a)) {
+          if (r.b < p.a || r.a > p.b) continue;
+          // where it lies, and its name on that (with what it is, as far as there is room)
+          const x0 = xp(p, Math.max(p.a, r.a));
+          const x1 = Math.max(xp(p, Math.min(p.b, r.b)), x0 + 2);
+          pen.rect(x0, hy + 14, x1 - x0, 3, css(pal.ink, 0.7));
+          const nw = pen.width(r.name, f_head);
+          let what = r.label;
+          const room = p.x0 + p.cols - told;
+          while (what.length > 1 && nw + 6 + pen.width(what, f_small) > Math.min(room, Math.max(x1 - x0, 260))) what = `${what.slice(0, -2).trimEnd()}…`;
+          if (what.length <= 1) what = "";
+          const wide = nw + (what ? 6 + pen.width(what, f_small) : 0);
+          const tx = Math.max(told, Math.min(p.x0 + p.cols - wide, (x0 + x1) / 2 - wide / 2));
+          if (tx + nw > p.x0 + p.cols) continue;
+          T(tx, hy, r.name, f_head, INK);
+          if (what) T(tx + nw + 6, hy + 0.5, what, f_small, INK2);
+          told = tx + wide + 10;
+        }
+      }
     for (const p of P) {
       const xa = Math.max(G, Math.min(W - 1, cx(p.a)));
       const xb = Math.max(Math.min(W - 1, Math.max(G, cx(p.b))), xa + 2);
       pen.rect(xa, ry, xb - xa, fanY - ry, css(pal.ink, 0.07));
-      fan(xa, xb, fanY, p.x0, p.x0 + p.cols, fanY + 34);
+      fan(xa, xb, fanY, p.x0, p.x0 + p.cols, fanY + FAN);
       if (!m.joined) ruler(vy, p);
       else {
         // end to end there is no room for a ruler each: where its middle lies, when it has room for that
@@ -860,28 +913,10 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     contextBox = { left: G, right: G + total, from: ca, to: cb, top: 0, bottom: fanY };
   }
   if (cutY >= 0) {
-    const yl = cutY + 22;  // the transcripts' line
-    T(0, cutY + 14, "Genes", f_small, INK3);
-    for (const p of P) {
-      const edge = p.x0 + p.cols;
-      const said: [number, number][][] = [[], []];  // where words already are, over the line and under it
-      /** a place's name over it, or under it when another name is in the way there */
-      const name = (x: number, words: string, colour: string, font: Font = f_words): void => {
-        const tw = pen.width(words, font);
-        const tx = Math.min(edge - tw, Math.max(p.x0, x - tw / 2));
-        if (x < p.x0 || x > edge) return;
-        const side = said.findIndex((taken) => !taken.some(([a, b]) => tx < b + 5 && tx + tw > a - 5));
-        if (side < 0) return;
-        said[side].push([tx, tx + tw]);
-        if (side === 0) {
-          T(tx, cutY, words, font, colour);
-          pen.line([[x, cutY + 12], [x, yl - 6]], colour, 1);
-        } else {
-          T(tx, yl + 12, words, font, colour);
-          pen.line([[x, yl + 6], [x, yl + 12]], colour, 1);
-        }
-      };
-      pen.clip(p.x0, cutY, p.cols, 46, () => {
+    const yl = cutY + 20;  // the transcripts' line
+    T(0, cutY + 13, "Genes", f_small, INK3);
+    P.forEach((p, k) => {
+      pen.clip(p.x0, cutY, p.cols, cutH, () => {
         for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
           if (g.b < p.a || g.a > p.b) continue;
           const colour = g.opened ? INK : INK3;
@@ -893,38 +928,27 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
           };
           for (const [e0, e1] of g.exons) box(e0, e1, g.cds ? 5 : 9);
           for (const [c0, c1] of g.cds ?? []) box(c0, c1, 11);
+          // its start, with the way it is read
+          const tss = g.forward ? g.a : g.b;
+          const way = g.forward ? 1 : -1;
+          if (tss >= p.a && tss <= p.b) {
+            const x = xp(p, tss);
+            pen.line([[x, yl - 9], [x + 8 * way, yl - 9]], colour, 1);
+            pen.polygon([[x + 12 * way, yl - 9], [x + 7 * way, yl - 12], [x + 7 * way, yl - 6]], colour);
+          }
         }
       });
-      for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
-        if (g.b < p.a || g.a > p.b) continue;
-        const colour = g.opened ? INK : INK2;
-        const whose = g.opened ? "" : `${g.name} `;
-        // its start, with the way it is read
-        const tss = g.forward ? g.a : g.b;
-        const way = g.forward ? 1 : -1;
-        if (tss >= p.a && tss <= p.b) {
-          const x = xp(p, tss);
-          name(x, `${whose}TSS`, colour, { px: 9.5, bold: true });
-          pen.line([[x, yl - 9], [x + 8 * way, yl - 9]], colour, 1);
-          pen.polygon([[x + 12 * way, yl - 9], [x + 7 * way, yl - 12], [x + 7 * way, yl - 6]], colour);
+      for (const q of cutNames[k]) {
+        if (q.side === 0) {
+          T(q.tx, cutY - 1, q.words, q.font, q.colour);
+          pen.line([[q.x, cutY + 11], [q.x, yl - 6]], q.colour, 1);
+        } else {
+          T(q.tx, yl + 10, q.words, q.font, q.colour);
+          pen.line([[q.x, yl + 6], [q.x, yl + 10]], q.colour, 1);
         }
-        if (g.cds?.length) {
-          const from = Math.min(...g.cds.map((c) => c[0]));
-          const to = Math.max(...g.cds.map((c) => c[1]));
-          // where it starts and stops being read into protein, as people say them
-          name(xp(p, g.forward ? from : to), `${whose}AUG`, colour);
-          name(xp(p, g.forward ? to : from), `${whose}stop`, colour);
-        }
-        // where an exon ends and the next begins, each once
-        const exons = [...g.exons].sort((u, w) => (g.forward ? u[0] - w[0] : w[0] - u[0]));
-        exons.forEach(([e0, e1], k) => {
-          const [first, last] = g.forward ? [e0, e1] : [e1, e0];
-          if (k > 0) name(xp(p, first), `${whose}exon ${k + 1}`, INK3);
-          if (k < exons.length - 1) name(xp(p, last), `${whose}exon ${k + 1} ends`, INK3);
-        });
       }
-    }
-    rows.push({ track: "genes", what: "genes", top: cutY, bottom: cutY + 46 });
+    });
+    rows.push({ track: "genes", what: "genes", top: cutY, bottom: cutY + cutH });
   }
 
   for (const item of plan) {
@@ -1057,8 +1081,8 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       scaleMark(y, most);
       const against = t.compare === "mean" ? "the mean" : t.compare === "above" ? groups[Math.max(0, gi - 1)].label : (groups.find((x) => x.id === t.compare)?.label ?? "");
       const count = g.note || (g.cells != null ? `${g.cells.toLocaleString("en-US")} cells` : "");
-      labels(y + 3, [[g.label, f_label, INK], [count, f_small, INK3], [isRef ? "" : `vs ${against}`, f_small, INK3]], y + TH - 8);
-      y += TH + 7;
+      labels(y + 3, [[g.label, f_label, INK], [count, f_small, INK3], [isRef || t.compare !== "above" ? "" : `vs ${against}`, f_small, INK3]], y + TH - 8);
+      y += TH + 5;
     });
   }
 
@@ -1133,7 +1157,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const pieceBoxes: Layout["pieces"] = [];
   if (pieces.length && rows.length) {
     const top = Math.min(...rows.map((r) => r.top));
-    const ySeq = pieceY + 30 + 18;
+    const ySeq = pieceY + PFAN + 18;
     const wide = pieces.map((q, k) => pieceP[k].cols / (q.to - q.from));
     pieces.forEach((q, k) => {
       const p = pieceP[k];
@@ -1142,7 +1166,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       const xa = xp(p, q.from);
       const xb = Math.max(xp(p, q.to), xa + 2);
       pen.rect(xa, top, xb - xa, pieceY - top, css(pal.ink, 0.06));
-      fan(xa, xb, pieceY, p.x0, p.x0 + p.cols, pieceY + 30);
+      fan(xa, xb, pieceY, p.x0, p.x0 + p.cols, pieceY + PFAN);
       const ticks = Math.max(2, Math.min(9, Math.floor(p.cols / 75)));
       const every = [10, 20, 50, 100, 200].find((k2) => n / k2 <= ticks) ?? 200;
       for (let r = Math.ceil(q.from / every) * every; r < q.to; r += every) {
@@ -1170,7 +1194,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     T(0, y + 2, "Sequence", f_row, INK2);
     y += 22;
     // motifs as logos under the bases they match: a letter as tall as it is certain there
-    const LH = 30;
+    const LH = 22;
     const name = (text: string) => (pen.width(text, f_row) < G - 8 ? text : `${text.slice(0, 18)}…`);
     for (const logo of m.logos) {
       T(0, y + LH / 2 - 7, name(logo.name), f_row, INK2);
