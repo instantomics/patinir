@@ -133,6 +133,23 @@ class Boxes:
         return sum(len(v) for v in self.by_chrom.values())
 
     @classmethod
+    def from_rows(cls, rows: list) -> Boxes:
+        """Stretches as a view's file says them, in the genome's own positions (one-based, both
+        ends in): mappings ``{chrom, start, end, label, score}`` (the last two may be left out),
+        or lists in that order."""
+        made = []
+        for row in rows:
+            if isinstance(row, dict):
+                chrom, start, end, label, score = row["chrom"], row["start"], row["end"], row.get("label"), row.get("score")
+            else:
+                chrom, start, end, *rest = row
+                label, score = (rest[0] if rest else ""), (rest[1] if len(rest) > 1 else None)
+            if int(end) < int(start):
+                raise ValueError(f"a stretch ends after it starts ({chrom}:{start}-{end})")
+            made.append((chrom, int(start) - 1, int(end), label or "", None if score is None else float(score)))
+        return cls(made)
+
+    @classmethod
     def from_bed(cls, text_or_path: str | Path) -> Boxes:
         """A BED file, or its text: chrom, start, end, and if there, name and score."""
         text = str(text_or_path)
@@ -246,6 +263,10 @@ class Project:
         spec = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         tracks = []
         for i, t in enumerate(spec.get("tracks") or []):
+            if isinstance(t.get("boxes"), list):  # the stretches themselves, written in the file
+                tracks.append(Track(f"track{i + 1}", t.get("label") or f"Stretches {i + 1}", kind="boxes",
+                                    draw=t.get("draw"), boxes=Boxes.from_rows(t["boxes"])))
+                continue
             if t.get("boxes") and not str(t["boxes"]).startswith("dat_"):
                 tracks.append(Track(f"track{i + 1}", t.get("label") or Path(t["boxes"]).stem, kind="boxes",
                                     draw=t.get("draw"), boxes=Boxes.from_bed(path.parent / t["boxes"])))

@@ -8,7 +8,7 @@ import { DARK, LIGHT, draw, read, type Font, type How, type Pen } from "./draw";
 interface Metrics { units: number; widths: Record<string, number>; other: number }
 type Table = Record<"regular" | "bold" | "italic" | "bolditalic", Metrics>;
 
-const FAMILY = "DejaVu Sans, Verdana, sans-serif";
+const FAMILY = "Patinir Sans, DejaVu Sans, Verdana, sans-serif";
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const n = (v: number) => String(Math.round(v * 100) / 100);
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -80,7 +80,7 @@ export function svgPen(table: Table): { pen: Pen; finish(width: number, height: 
   return {
     pen, rasters,
     finish: (width, height) =>
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${n(width)}" height="${n(height)}" viewBox="0 0 ${n(width)} ${n(height)}" font-family="${FAMILY}">${parts.join("")}</svg>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${n(width)}" height="${n(height)}" viewBox="0 0 ${n(width)} ${n(height)}" font-family="${FAMILY}" text-rendering="geometricPrecision">${parts.join("")}</svg>`,
   };
 }
 

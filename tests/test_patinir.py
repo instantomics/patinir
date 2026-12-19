@@ -166,6 +166,11 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
     view.figure("two", views=["chr1:4301-4700", "chr1:5301-5700"], overview=[["accessibility"]], show=["accessibility"])
     assert [p["from"] for p in view.layout(figure="two")["panels"]] == [-699, 301]  # the gene reads the other strand
 
+    # the same as SVG, sharp at any size, its letters inside it
+    from patinir.picture import svg
+
+    vector = svg(view.project(), "Abc1", figure="two")[0]
+    assert vector.startswith("<svg ") and "@font-face" in vector and "data:image/png;base64," in vector
     saved = view.save("Abc1 variants", tmp_path)
     assert saved.name == "abc1-variants.chromatin.yaml" and (tmp_path / "abc1-variants.accessibility.zarr.zip").is_file()
     again = Project.from_file(saved)  # what the viewer opens: the track with its store, the mark

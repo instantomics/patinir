@@ -62,7 +62,7 @@ def figure_how(project: Project, gene: str, said: dict) -> dict:
         one = isinstance(value, str) or (len(value) == 2 and all(isinstance(x, (int, float)) for x in value))
         return [_stretch(v, tss, strand) for v in ([value] if one else value)]
 
-    unknown = set(said) - {"gene", "context", "views", "view", "dna", "overview", "show", "logos", "effect"}
+    unknown = set(said) - {"gene", "context", "views", "view", "dna", "overview", "show", "logos", "effect", "motifs"}
     if unknown:
         raise ValueError(f"a figure does not take {', '.join(sorted(unknown))}")
     how: dict[str, Any] = {"effect": bool(said.get("effect"))}
@@ -80,6 +80,8 @@ def figure_how(project: Project, gene: str, said: dict) -> dict:
         how["show"] = [track(x) for x in said["show"]]
     if said.get("logos"):
         how["logos"] = [str(x) for x in said["logos"]]
+    if said.get("motifs"):
+        how["motifs"] = [str(x) for x in said["motifs"]]
     return how
 
 
@@ -148,6 +150,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         overview = overview if overview is not None else own.get("overview")
         show = show if show is not None else own.get("show")
         logos = logos if logos is not None else own.get("logos")
+        motifs = motifs if motifs is not None else own.get("motifs")
         effect = effect or own["effect"]
     where = locus_of(project, gene)
     tss, strand, chrom = int(where["tss"]), int(where["strand"]), where["chrom"]

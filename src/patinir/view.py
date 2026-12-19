@@ -172,17 +172,18 @@ class View:
         return self
 
     def figure(self, name: str, *, context=None, views=None, dna=None, overview=None, show=None, logos=None,
-               effect: bool = False) -> View:
+               effect: bool = False, motifs=None) -> View:
         """Say how a figure of this view opens out, under a name: kept in the view's file, so a
         text shows it by that name (``?figure=<name>``) and the page opens as it. ``context``: the
         wider stretch above; ``views``: one or several stretches side by side; ``dna``: a piece of
         a view as its bases; ``overview``: the tracks drawn over the context (two in a list of
         their own: over each other); ``show``: the tracks the views draw; ``logos``: motifs under
-        the bases; ``effect``: each row's change as a number. A stretch is (from, to) in bases from
+        the bases; ``motifs``: motifs whose sites are a row each over the views (and logos on the
+        bases); ``effect``: each row's change as a number. A stretch is (from, to) in bases from
         the gene's start, or the genome's own positions as ``"chr6:17991186-17992335"`` (which
         stay right whichever start the gene is counted from); a track is its label, id or place."""
         said = {"context": context, "views": views, "dna": dna, "overview": overview, "show": show, "logos": logos,
-                "effect": effect or None}
+                "motifs": motifs, "effect": effect or None}
         self.figures[name] = {k: v for k, v in said.items() if v is not None}
         return self
 

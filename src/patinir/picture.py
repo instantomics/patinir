@@ -57,17 +57,40 @@ def _png(width: int, height: int, rgba: bytes) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
-def svg(project: Project, gene: str, *, width: int = 1000, scale: int = 2, dark: bool = False, **how) -> tuple[str, dict]:
+def _letters(text: str) -> str:
+    """The fonts a drawing's words use, inside the SVG itself: shown as a picture on a page, an SVG
+    reads no font from elsewhere, and its words must be as wide there as they were laid out here."""
+    here = resources.files("patinir").joinpath("fonts")
+    faces = []
+    for name, weight, style, used in (
+            ("DejaVuSans.ttf", "normal", "normal", True),
+            ("DejaVuSans-Bold.ttf", "bold", "normal", 'font-weight="bold"' in text),
+            ("DejaVuSans-Oblique.ttf", "normal", "italic", 'font-style="italic"' in text),
+            ("DejaVuSans-BoldOblique.ttf", "bold", "italic", 'font-weight="bold" font-style="italic"' in text)):
+        if used:
+            packed = base64.b64encode(here.joinpath(name).read_bytes()).decode()
+            faces.append(f'@font-face{{font-family:"Patinir Sans";font-weight:{weight};font-style:{style};'
+                         f'src:url(data:font/ttf;base64,{packed}) format("truetype")}}')
+    return f"<style>{''.join(faces)}</style>"
+
+
+def svg(project: Project, gene: str, *, width: int = 1000, scale: int = 2, dark: bool = False, fonts: bool = True,
+        **how) -> tuple[str, dict]:
     """A place as SVG, sharp at any size, and where its parts are in it (in its own units: a unit
     is a pixel of the page at its natural size). ``width``: how wide; ``scale``: how many pixels of
     the tracks a unit (the tracks' own pixels are pictures inside the SVG); ``how``: what
     ``model.model`` takes (``view``, ``context``, ``overview``, ``show``, ``dna``, ``logos``,
-    ``effect``, ``motifs``, ``figure``, and ``ref``, ``draw``, ``full`` per track id)."""
+    ``effect``, ``motifs``, ``figure``, and ``ref``, ``draw``, ``full`` per track id). ``fonts``:
+    carry the letters inside the SVG, so it reads the same wherever it is shown (a picture on a
+    page reads no font from elsewhere)."""
     made = model(project, gene, **how, bins=width * scale, pad=0.0)
     out = _run(made, {"width": width, "dens": scale, "dark": dark})
     packed = ["data:image/png;base64," + base64.b64encode(_png(r["w"], r["h"], base64.b64decode(r["pixels"]))).decode()
               for r in out["rasters"]]
-    return re.sub(r"@@(\d+)@@", lambda found: packed[int(found[1])], out["svg"]), out["layout"]
+    text = re.sub(r"@@(\d+)@@", lambda found: packed[int(found[1])], out["svg"])
+    if fonts:
+        text = re.sub(r"(<svg [^>]*>)", lambda found: found[1] + _letters(text), text, count=1)
+    return text, out["layout"]
 
 
 def draw(project: Project, gene: str, *, width: int = 1000, scale: int = 2, fast: bool = False, **how) -> tuple[bytes, dict]:
@@ -86,7 +109,7 @@ def draw(project: Project, gene: str, *, width: int = 1000, scale: int = 2, fast
         import resvg_py
     except ImportError:
         raise ImportError("a picture needs an SVG renderer: pip install 'patinir[picture]'") from None
-    text, layout = svg(project, gene, width=width, scale=scale, **how)
+    text, layout = svg(project, gene, width=width, scale=scale, fonts=False, **how)
     png = bytes(resvg_py.svg_to_bytes(svg_string=text, zoom=float(scale), font_files=_fonts(), sans_serif_family="DejaVu Sans",
                                       font_family="DejaVu Sans"))
 

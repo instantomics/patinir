@@ -45,6 +45,33 @@ the same code, run in a small JavaScript engine, which answers SVG (`picture.svg
 that SVG with the fonts this package carries. So a picture in a text and the page it opens
 cannot differ. `pip install "patinir[picture]"` brings the engine and the SVG renderer.
 
+A view's file can say a whole drawing without a script: its tracks (a store, or stretches written
+in the file itself), marked stretches, and figures by name:
+
+```yaml
+title: Wnt2, the two regions
+gene: Wnt2
+tracks:
+  - store: wnt2.accessibility.zarr.zip
+    label: Predicted accessibility
+    compare: reference
+  - boxes:                                   # stretches written here (or a BED file's name)
+      - {chrom: chr6, start: 17991186, end: 17992335, label: intron region}
+    label: Regions
+  - boxes: [{chrom: chr6, start: 17991760, end: 18030584, label: acts on Wnt2}]
+    label: Links
+    draw: arcs                               # a bow from start to end; points: a pin
+figures:
+  regions:
+    context: "chr6:17939085-18034885"
+    views: ["chr6:17991186-17992335"]
+    dna: ["chr6:17991751-17991803"]
+    motifs: [Erg]                            # their sites as a row, and as logos on the bases
+    effect: true
+```
+
+`patinir.picture.svg(Project.from_view("x.chromatin.yaml", genome), "Wnt2", figure="regions")` draws it.
+
 In the page each part (the stretch above, each view, each piece of bases) is zoomed with its −
 and +, with Ctrl and the wheel or a pinch, and moved by dragging; the plain wheel scrolls the
 page. A click in a view opens its bases there; pointing at a row says what it holds at that
