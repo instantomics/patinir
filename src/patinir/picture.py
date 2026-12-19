@@ -521,15 +521,15 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
         grid[line] = grid[line] * (1 - alpha) + np.array(INK, np.float32) * alpha
         image.paste(Image.fromarray(grid.astype(np.uint8)), (p["x0"], y))
 
-    def label_lines(y: int, lines: list[tuple[str, Any, tuple]], limit: int) -> int:
+    def label_lines(y: int, lines: list[tuple[str, Any, tuple]], limit: int, indent: int = 0) -> int:
         for text, font, colour in lines:
             words, line = text.split(" "), ""
             for word in words + [None]:
-                if word is not None and pen.textlength(f"{line} {word}".strip(), font=font) <= G - 12 * S:
+                if word is not None and pen.textlength(f"{line} {word}".strip(), font=font) <= G - 12 * S - indent:
                     line = f"{line} {word}".strip()
                     continue
                 if line and y <= limit:
-                    pen.text((0, y), line, font=font, fill=colour)
+                    pen.text((indent, y), line, font=font, fill=colour)
                     y += int(font.size * 1.25)
                 line = word or ""
         return y
@@ -630,7 +630,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
             if ky > y + oh - 10 * S:
                 break
             pen.rectangle([0, ky + 4 * S, 7 * S, ky + (8 if i == 0 else 6) * S], fill=colour)
-            ky = label_lines(ky, [("   " + words, f_key, INK2)], y + oh - 10 * S)
+            ky = label_lines(ky, [(words, f_key, INK2)], y + oh - 10 * S, indent=11 * S)
         label_lines(ky, [("each to its own top", f_key, INK3)], y + oh - 10 * S)
 
     if opens:
@@ -841,7 +841,9 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                     pen.rectangle([x0, y + 2 * S, x1, y + 5 * S], fill=(*INK, 200))
                     if words:
                         lw = pen.textlength(words, font=f_mono)
-                        tx = min(right - lw, max(told, (x0 + x1) / 2 - lw / 2))
+                        tx = max(told, (x0 + x1) / 2 - lw / 2)
+                        if tx + lw > right:  # no room left beside its neighbours' words: the bar alone
+                            continue
                         pen.text((tx, y + 5 * S), words, font=f_mono, fill=INK2)
                         told = tx + lw + 5 * S
             y += 17 * S
