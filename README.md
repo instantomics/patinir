@@ -41,8 +41,10 @@ with that piece opened into its bases.
 
 **The page as a figure**: `#figure=1&gene=Wnt2&context=…&view=…;…&dna=…` (what `picture` takes,
 tracks by their id or their place) shows the picture of the place itself, drawn again by the
-server at every move: scroll over a part to zoom it and drag to move it (the stretch above,
-each view and each piece of bases on its own), click in a view to open its bases there. So a
+server at every move: each part (the stretch above, each view, each piece of bases) is zoomed
+with its − and +, with Ctrl and the wheel or a pinch, and moved by dragging; the plain wheel
+scrolls the page. A click in a view opens its bases there. `figure=<name>` opens a figure the
+view keeps under that name. So a
 picture in a text and the page it opens are the same thing. *All of the viewer* goes to the
 page with all its controls, on the same stretches.
 `View.around(store, "Wnt2")` takes the gene's place from a store that has it; `view.layout()`
@@ -59,6 +61,17 @@ view.picture("wnt2.png", context=(-4300, 91500), overview=["accessibility", "reg
              dna=[(38780, 38835), (88030, 88125)],       # a piece of each panel, to the base
              logos=["Erg", "GATA4"],                     # those motifs as logos where they match the bases
              effect=True)                                # each row's change in its panel, as a number
+```
+
+A figure can be said once, under a name, and kept in the view's file (`figures:` there): then a
+picture, a text and the page all show it by that name. Stretches may be the genome's own
+positions, which stay right whichever start the gene is counted from:
+
+```python
+view.figure("regions", context="chr6:17939085-18034885", overview=[["measured", "predicted"], "regions"],
+            views=["chr6:17991186-17992335", "chr6:17942086-17943135"], dna=["chr6:17991751-17991803"],
+            logos=["Erg"], effect=True)
+view.picture("wnt2.png", figure="regions")      # and the page: #figure=regions&gene=Wnt2
 ```
 
 Two ids in a list of their own in `overview` (`[["measured", "predicted"], "regions"]`) are drawn

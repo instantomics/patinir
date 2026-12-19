@@ -162,6 +162,9 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
     view.add_boxes("Links", [("chr1", 4450, 5000, "linked")], draw="arcs")
     assert view.layout(view=(-800, 800), effect=True)["rows"][-1]["what"] == "arcs"
     view.remove("Links")
+    # a figure said once, under a name, with the genome's own positions: the view's file keeps it
+    view.figure("two", views=["chr1:4301-4700", "chr1:5301-5700"], overview=[["accessibility"]], show=["accessibility"])
+    assert [p["from"] for p in view.layout(figure="two")["panels"]] == [-699, 301]  # the gene reads the other strand
 
     saved = view.save("Abc1 variants", tmp_path)
     assert saved.name == "abc1-variants.chromatin.yaml" and (tmp_path / "abc1-variants.accessibility.zarr.zip").is_file()
@@ -171,6 +174,7 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
     assert again.tracks[1].boxes.on("1") == [{"start": 4399, "end": 4600, "label": "a peak", "score": 3.0},
                                              {"start": 5199, "end": 5300, "label": "another", "score": 1.0}]
     assert again.annotations == [{"chrom": "chr1", "start": 4500, "end": 4502, "label": "the change"}]
+    assert again.figures["two"]["show"] == ["Accessibility"]  # in the file a track goes by its label
     edits = again.tracks[0].store.about["source"]["variants"]
     assert [v["edits"] for v in edits] == [[[4500, "G", "C"], [4501, "G", "C"]], [[4600, "A", "T"]]]
 

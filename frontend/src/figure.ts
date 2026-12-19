@@ -1,7 +1,9 @@
 // The page opened as a figure (`#figure=1&view=…;…&context=…&dna=…`): what a picture of the place
 // shows, drawn by the server's own picture code at every move, so the page and the picture in a
 // text are the same thing. Each part of it is zoomed and moved on its own: the stretch above,
-// each view, each piece of DNA. A click in a view opens its bases there.
+// each view, each piece of DNA. A click in a view opens its bases there. The wheel is the page's
+// own (a figure is tall: it has to scroll): a part is zoomed with its − and +, with Ctrl and the
+// wheel or a pinch, and moved by dragging or scrolling sideways.
 import { get, type ProjectInfo } from "./api";
 
 type Span = [number, number];
@@ -15,6 +17,7 @@ type Hit = { kind: "context" | "panel" | "piece"; i: number; box: Box };
 
 /** what is passed on to the picture as it was asked (tracks, logos, how rows are compared) */
 const KEPT = ["overview", "show", "effect", "logos", "ref", "draw", "scale"];
+const ZOOM = 1.6;
 const MIN = { context: 400, panel: 60, piece: 8 };
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -30,7 +33,11 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
   const line = $("fig-line");
   const readout = $("fig-readout");
   const note = $("fig-note");
+  const zoomer = $("fig-zoom");
+  const how = $("fig-how");
   $("figure").hidden = false;
+  // a figure the view keeps under a name (`figure=<name>`): the server knows what it says
+  const named = want.get("figure") && want.get("figure") !== "1" ? want.get("figure")! : "";
 
   const gene = want.get("gene") ?? project.start.gene ?? "";
   const first = { views: spans(want.get("view")), context: spans(want.get("context"))[0] ?? null, dna: spans(want.get("dna")) };
@@ -44,7 +51,7 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
   let timer = 0;
 
   const remember = () => {
-    const p = new URLSearchParams({ figure: "1", gene });
+    const p = new URLSearchParams({ figure: named || "1", gene });
     if (views.length) p.set("view", told(views));
     if (context) p.set("context", told([context]));
     if (dna.length) p.set("dna", told(dna));
@@ -57,7 +64,7 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
     stage.dataset.busy = "true";
     try {
       const out = await get<{ png: string; layout: Layout }>("picture", {
-        gene, view: told(views), context: context ? told([context]) : "", dna: told(dna), ...kept,
+        gene, figure: named, view: told(views), context: context ? told([context]) : "", dna: told(dna), ...kept,
         width: Math.max(560, Math.min(1500, Math.round(stage.clientWidth))), density: 2,
       });
       if (mine !== asked) return;
@@ -68,6 +75,10 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
       if (layout.context) context = [layout.context.from, layout.context.to];
       dna = layout.pieces.map((p) => [p.from, p.to]);
       note.hidden = true;
+      // the part under the pointer moved with the picture: its − and + go with it
+      if (over) place(over.kind === "context" ? (layout.context ? { ...over, box: layout.context } : null)
+        : over.kind === "panel" ? (layout.panels[over.i] ? { ...over, box: layout.panels[over.i] } : null)
+        : (layout.pieces[over.i] ? { ...over, box: layout.pieces[over.i] } : null));
       remember();
     } catch (error) {
       if (mine !== asked) return;
@@ -109,23 +120,64 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
     else dna[h.i] = next;
   };
 
+  const zoom = (h: Hit, f: number, c?: number): void => {
+    const [a, b] = spanOf(h);
+    const mid = c ?? (a + b) / 2;
+    put(h, mid - (mid - a) * f, mid + (b - mid) * f);
+  };
+  let told_ = 0;
   stage.addEventListener("wheel", (e) => {
     const { x, y } = at(e);
     const h = hit(x, y);
     if (!h) return;
-    e.preventDefault();
-    const [a, b] = spanOf(h);
-    const c = baseAt(h.box, x);
-    const f = Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004);
-    put(h, c - (c - a) * f, c + (b - c) * f);
-    soon();
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl and the wheel, or a pinch on a trackpad: this part, around the pointer
+      e.preventDefault();
+      zoom(h, Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.01), baseAt(h.box, x));
+      soon();
+    } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      // sideways: along this part
+      e.preventDefault();
+      const [a, b] = spanOf(h);
+      const by = (e.deltaX / (h.box.right - h.box.left)) * (b - a) * at(e).k;
+      put(h, a + by, b + by);
+      soon();
+    } else {
+      // up and down is the page's: say once in a while how a part is zoomed
+      how.hidden = false;
+      clearTimeout(told_);
+      told_ = window.setTimeout(() => (how.hidden = true), 1800);
+    }
   }, { passive: false });
+
+  // the − and + of the part under the pointer, at its top right
+  let over: Hit | null = null;
+  const place = (h: Hit | null): void => {
+    over = h;
+    if (!h || !layout) {
+      zoomer.hidden = true;
+      return;
+    }
+    const r = img.getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
+    const k = r.width / layout.width;
+    zoomer.hidden = false;
+    zoomer.style.left = `${r.left - s.left + h.box.right * k - zoomer.offsetWidth - 4}px`;
+    zoomer.style.top = `${r.top - s.top + h.box.top * k + 4}px`;
+  };
+  for (const [id, f] of [["fig-out", ZOOM], ["fig-in", 1 / ZOOM]] as const)
+    $(id).onclick = () => {
+      if (!over) return;
+      zoom(over, f);
+      soon(0);
+    };
+  const onButtons = (e: Event) => !!(e.target as HTMLElement).closest?.(".fig-zoom");
 
   let drag: { h: Hit; x: number; k: number; start: Span; moved: boolean } | null = null;
   stage.addEventListener("pointerdown", (e) => {
     const { x, y, k } = at(e);
     const h = hit(x, y);
-    if (!h || e.button !== 0) return;
+    if (!h || e.button !== 0 || onButtons(e)) return;
     drag = { h, x: e.clientX, k, start: [...spanOf(h)] as Span, moved: false };
     stage.setPointerCapture(e.pointerId);
     stage.classList.add("grab");
@@ -144,7 +196,8 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
       return;
     }
     const h = hit(x, y);
-    if (!h || !layout) {
+    if (!over || !h || over.kind !== h.kind || over.i !== h.i) place(h);
+    if (!h || !layout || onButtons(e)) {
       line.hidden = true;
       readout.textContent = "";
       return;
@@ -167,7 +220,7 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
     stage.classList.remove("grab");
     const d = drag;
     drag = null;
-    if (!d || d.moved || e.type !== "pointerup" || !layout) return;
+    if (!d || d.moved || e.type !== "pointerup" || !layout || onButtons(e)) return;
     // a click in a view: its bases open there (as wide as the piece it had, or what reads well)
     if (d.h.kind !== "panel" || !project.genome.sequence) return;
     const { x } = at(e);
@@ -182,15 +235,15 @@ export function figure(want: URLSearchParams, project: ProjectInfo): void {
   stage.addEventListener("pointerup", up);
   stage.addEventListener("pointercancel", up);
   stage.addEventListener("pointerleave", () => {
-    if (!drag) line.hidden = true;
+    if (drag) return;
+    line.hidden = true;
+    place(null);
   });
   stage.addEventListener("dblclick", (e) => {
     const { x, y } = at(e);
     const h = hit(x, y);
-    if (!h || h.kind === "piece") return;
-    const [a, b] = spanOf(h);
-    const c = baseAt(h.box, x);
-    put(h, c - (c - a) / 2, c + (b - c) / 2);
+    if (!h || h.kind === "piece" || onButtons(e)) return;
+    zoom(h, 0.5, baseAt(h.box, x));
     soon(0);
   });
 

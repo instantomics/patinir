@@ -49,6 +49,7 @@ class View:
         self.genes = Path(genes) if genes else None
         self.tracks: list[dict] = []
         self.marks: list[dict] = []
+        self.figures: dict[str, dict] = {}
         self._made: tempfile.TemporaryDirectory | None = None
 
     @classmethod
@@ -170,6 +171,21 @@ class View:
         self.marks.append({"chrom": chrom, "start": int(start), "end": int(end), "label": label})
         return self
 
+    def figure(self, name: str, *, context=None, views=None, dna=None, overview=None, show=None, logos=None,
+               effect: bool = False) -> View:
+        """Say how a figure of this view opens out, under a name: kept in the view's file, so a
+        text shows it by that name (``?figure=<name>``) and the page opens as it. ``context``: the
+        wider stretch above; ``views``: one or several stretches side by side; ``dna``: a piece of
+        a view as its bases; ``overview``: the tracks drawn over the context (two in a list of
+        their own: over each other); ``show``: the tracks the views draw; ``logos``: motifs under
+        the bases; ``effect``: each row's change as a number. A stretch is (from, to) in bases from
+        the gene's start, or the genome's own positions as ``"chr6:17991186-17992335"`` (which
+        stay right whichever start the gene is counted from); a track is its label, id or place."""
+        said = {"context": context, "views": views, "dna": dna, "overview": overview, "show": show, "logos": logos,
+                "effect": effect or None}
+        self.figures[name] = {k: v for k, v in said.items() if v is not None}
+        return self
+
     def unmark(self, label: str | None = None) -> View:
         """Take marks away: those with this label, or all."""
         self.marks = [] if label is None else [m for m in self.marks if m["label"] != label]
@@ -217,7 +233,7 @@ class View:
 
                 genome.genes = Annotation.load(self.genes)
         marks = [{**m, "start": m["start"] - 1} for m in self.marks]
-        return Project(self.title, genome, tracks, {"gene": self.gene}, [], marks)
+        return Project(self.title, genome, tracks, {"gene": self.gene}, [], marks, dict(self.figures))
 
     def picture(self, path: str | Path | None = None, **how) -> bytes:
         """The view as a PNG (``picture.draw`` says what ``how`` may be: ``view=(from, to)`` …);
@@ -267,6 +283,16 @@ class View:
         if self.marks:
             lines.append("annotations:")
             lines += [f"- {json.dumps(m, ensure_ascii=False)}" for m in self.marks]
+        if self.figures:
+            # in the file a track is named by its label: that is what whoever opens the file knows it by
+            labels = {t["id"]: t["label"] for t in self.tracks}
+            named = lambda x: [named(y) for y in x] if isinstance(x, (list, tuple)) else labels.get(x, x)
+            lines.append("figures:")
+            for called, said in self.figures.items():
+                lines.append(f"  {json.dumps(called)}:")
+                for key, value in said.items():
+                    value = named(value) if key in ("overview", "show") and value is not True else value
+                    lines.append(f"    {key}: {json.dumps(value, ensure_ascii=False)}")
         out = folder / f"{stem}{SUFFIX}"
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return out

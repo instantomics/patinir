@@ -153,3 +153,8 @@ canvas.pick { cursor: pointer; }
 .figure-stage img { display: block; width: 100%; height: auto; pointer-events: none; }
 .figure-stage[data-busy="true"] img { opacity: .82; }
 .fig-line { position: absolute; width: 1px; background: rgba(24, 28, 33, .45); pointer-events: none; }
+.fig-zoom { position: absolute; display: flex; gap: 2px; }
+.fig-zoom[hidden], .fig-how[hidden] { display: none; }
+.fig-zoom .btn { min-width: 24px; height: 22px; padding: 0 6px; line-height: 1; background: rgba(255, 255, 255, .92); color: #181c21; border-color: #c9ced6; }
+.fig-how { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); padding: 8px 14px; border-radius: 6px;
+  background: rgba(24, 28, 33, .82); color: #fff; font-size: 13px; pointer-events: none; }

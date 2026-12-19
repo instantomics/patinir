@@ -184,9 +184,9 @@ def _per_track(project: Project, text: str, number: bool = False) -> dict | None
     return out
 
 
-def figure(project: Project, gene: str, *, view: str = "", context: str = "", dna: str = "", overview: str = "",
+def draw_figure(project: Project, gene: str, *, view: str = "", context: str = "", dna: str = "", overview: str = "",
            show: str = "", effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
-           width: int = 1000, density: int = 2) -> dict:
+           width: int = 1000, density: int = 2, named: str = "") -> dict:
     """A place as the picture draws it, with where things are in it: what the page shows when it
     is opened as a figure, and asks again at every move (``picture.draw`` says what each may be;
     tracks are named by their id or their place)."""
@@ -203,7 +203,7 @@ def figure(project: Project, gene: str, *, view: str = "", context: str = "", dn
             show=(None if (found := _named(project, "show", show)) is True else found) if show.strip() else None,
             effect=effect, logos=[m.strip() for m in logos.split(",") if m.strip()][:6] or None,
             ref=_per_track(project, ref), draw=_per_track(project, draw), full=_per_track(project, scale, number=True),
-            width=max(480, min(1600, width)), scale=2 if density >= 2 else 1, fast=True)
+            width=max(480, min(1600, width)), scale=2 if density >= 2 else 1, fast=True, figure=named or None)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"png": base64.b64encode(png).decode(), "layout": layout}
@@ -344,9 +344,11 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
     @router.get("/api/picture")
     def get_picture(gene: str, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
                     effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
-                    width: int = 1000, density: int = 2, project: Project = ProjectDep) -> dict:
-        return figure(project, gene, view=view, context=context, dna=dna, overview=overview, show=show, effect=effect,
-                      logos=logos, ref=ref, draw=draw, scale=scale, width=width, density=density)
+                    width: int = 1000, density: int = 2, figure: str = "", project: Project = ProjectDep) -> dict:
+        # ``figure``: a figure the view keeps under that name; what is given beside it is taken instead
+        return draw_figure(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
+                           effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, width=width, density=density,
+                           named=figure)
 
     @router.get("/api/search")
     def get_search(q: str = Query(""), project: Project = ProjectDep) -> list[dict]:

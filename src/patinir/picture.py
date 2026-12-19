@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from typing import Any
 
 import numpy as np
@@ -105,6 +106,59 @@ def _spans(value) -> list[tuple[float, float]]:
     return sorted((float(min(x)), float(max(x))) for x in value)
 
 
+def _stretch(value, tss: int, strand: int) -> tuple[float, float]:
+    """A stretch as a figure says it: (from, to) in bases from the gene's start, or the genome's own
+    positions ``chr6:17,991,186-17,992,335`` (one-based, both ends in)."""
+    if isinstance(value, str):
+        found = re.fullmatch(r"\s*(?:[\w.]+:)?\s*([\d,]+)\s*[-–]\s*([\d,]+)\s*", value)
+        if found is None:
+            raise ValueError(f"{value!r} is not a stretch: [from, to] from the gene's start, or chr6:17991186-17992335")
+        first, last = sorted(int(x.replace(",", "")) for x in found.groups())
+        return (first - 1 - tss, last - tss) if strand == 1 else (tss - last + 1, tss - first + 2)
+    a, b = value
+    return float(min(a, b)), float(max(a, b))
+
+
+def figure_how(project: Project, gene: str, said: dict) -> dict:
+    """A figure as a view's file says it (``Project.figures``), as ``draw`` takes it."""
+    from .server import locus as locus_of
+
+    where = locus_of(project, gene)
+    tss, strand = int(where["tss"]), int(where["strand"])
+
+    def track(ref) -> str:
+        for t in project.tracks:
+            if ref == t.id or str(ref).strip().lower() == t.label.lower():
+                return t.id
+        if str(ref).isdigit() and 1 <= int(ref) <= len(project.tracks):
+            return project.tracks[int(ref) - 1].id
+        raise ValueError(f"no track {ref!r} in this view (a track's label, id or place: 1 is the first)")
+
+    def stretches(value) -> list[tuple[float, float]]:
+        one = isinstance(value, str) or (len(value) == 2 and all(isinstance(x, (int, float)) for x in value))
+        return [_stretch(v, tss, strand) for v in ([value] if one else value)]
+
+    unknown = set(said) - {"gene", "context", "views", "view", "dna", "overview", "show", "logos", "effect"}
+    if unknown:
+        raise ValueError(f"a figure does not take {', '.join(sorted(unknown))}")
+    how: dict[str, Any] = {"effect": bool(said.get("effect"))}
+    if said.get("views") or said.get("view"):
+        how["view"] = stretches(said.get("views") or said["view"])
+    if said.get("context"):
+        how["context"] = stretches(said["context"])[0]
+    if said.get("dna"):
+        how["dna"] = stretches(said["dna"])
+    if said.get("overview"):
+        over = said["overview"]
+        how["overview"] = True if over in (True, "all") else [
+            [track(x) for x in row] if isinstance(row, (list, tuple)) else track(row) for row in over]
+    if said.get("show"):
+        how["show"] = [track(x) for x in said["show"]]
+    if said.get("logos"):
+        how["logos"] = [str(x) for x in said["logos"]]
+    return how
+
+
 def picture(project: Project, gene: str, **how) -> bytes:
     """The PNG of ``gene``'s surroundings in a project (``draw`` says what ``how`` may be)."""
     return draw(project, gene, **how)[0]
@@ -114,7 +168,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
          draw: dict[str, str] | None = None, full: dict[str, float] | None = None, width: int = 1000,
          scale: int = 2, annotations: list[dict] | None = None, context: tuple[float, float] | None = None,
          dna=None, overview=None, show: list[str] | None = None, effect: bool = False,
-         logos: list[str] | None = None, fast: bool = False) -> tuple[bytes, dict]:
+         logos: list[str] | None = None, fast: bool = False, figure: str | dict | None = None) -> tuple[bytes, dict]:
     """The PNG of ``gene``'s surroundings in a project: its window, or ``view`` (from, to: bases
     from the gene's start, in its direction). ``ref``, ``draw`` and ``full`` say, per track id,
     what the page's *Compare with*, *Draw* and *Full colour at* would; ``annotations`` marks
@@ -139,6 +193,10 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
     ``effect`` writes in each row of a view how much the row has in that view against what it
     is compared with (−78 %): the change as a number, where the picture shows it as a colour.
 
+    ``figure``: a figure of the project by its name (``Project.figures``, what a view's file
+    keeps under ``figures``), or such a figure itself: all of the above said once, by name.
+    What is given here beside it is taken instead of the figure's own.
+
     Also answers where things are in the picture, in its pixels, for whoever draws on it: the
     left and right edge of the tracks and the bases they stand for (``x = left + (base - from)
     / (to - from) * (right - left)``, bases counted from the gene's start in its direction; with
@@ -149,6 +207,18 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
 
     from .server import locus as locus_of
 
+    if figure is not None:
+        said = figure if isinstance(figure, dict) else project.figures.get(figure)
+        if said is None:
+            raise ValueError(f"no figure {figure!r} in this view (it has: {', '.join(project.figures) or 'none'})")
+        own = figure_how(project, gene, said)
+        view = view if view is not None else own.get("view")
+        context = context if context is not None else own.get("context")
+        dna = dna if dna is not None else own.get("dna")
+        overview = overview if overview is not None else own.get("overview")
+        show = show if show is not None else own.get("show")
+        logos = logos if logos is not None else own.get("logos")
+        effect = effect or own["effect"]
     where = locus_of(project, gene)
     tss, strand, chrom = int(where["tss"]), int(where["strand"]), where["chrom"]
     spans = _spans(view)[:6] or [(float(min(where["window"])), float(max(where["window"])))]

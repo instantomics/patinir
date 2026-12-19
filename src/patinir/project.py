@@ -194,6 +194,11 @@ class Project:
     #: stretches of the genome marked on every track, each with a few words:
     #: ``{"chrom": "chr6", "start": 17991550, "end": 17991970, "label": "intron stretch"}``
     annotations: list[dict] = field(default_factory=list)
+    #: figures of this project by name: how a picture of it opens out (``picture.draw`` with
+    #: ``figure=<name>``): ``{"context": …, "views": […], "dna": […], "overview": […], "show": […],
+    #: "logos": […], "effect": true}``, stretches as [from, to] from the gene's start or as
+    #: ``"chr6:17991186-17992335"``, tracks by their label, id or place
+    figures: dict = field(default_factory=dict)
 
     @classmethod
     def from_file(cls, path: str | Path) -> Project:
@@ -253,7 +258,7 @@ class Project:
         name = spec.get("genome") or (tracks[0].store.genome if tracks else "")
         marks = [{**m, "start": int(m["start"]) - 1} for m in spec.get("annotations") or []]
         return cls(spec.get("title") or path.stem, Genome.from_folder(genome) if genome else Genome(name), tracks,
-                   {"gene": spec["gene"]} if spec.get("gene") else {}, [], marks)
+                   {"gene": spec["gene"]} if spec.get("gene") else {}, [], marks, dict(spec.get("figures") or {}))
 
     @classmethod
     def of_store(cls, store: str | Path, genome: str | Path | None = None, title: str | None = None) -> Project:
