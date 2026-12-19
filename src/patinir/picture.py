@@ -41,7 +41,7 @@ def _dist(rel: float) -> str:
 
 
 def _columns(rel_open, open_, rel_change, change, a: float, b: float, cols: int, gi: int, ref: np.ndarray | None,
-             ref_change: np.ndarray | None):
+             ref_change: np.ndarray | None, gap: float = 0):
     """Per column: a group's value and its reference's at the most open position, and both at the
     position where they differ most (as the page's ``columns``)."""
     has = np.zeros(cols, bool)
@@ -74,6 +74,18 @@ def _columns(rel_open, open_, rel_change, change, a: float, b: float, cols: int,
         at2 = order2[last2]
         cv[col[at2]] = open_[at2, gi]
         cr[col[at2]] = ref[at2]
+    # closer in than the points lie: joined between two neighbours (never across a hole)
+    filled = np.flatnonzero(has)
+    reach = 1.5 * gap / (b - a) * cols
+    if gap and len(filled) > 1 and reach > 1:
+        every = np.arange(cols)
+        left = np.searchsorted(filled, every, side="right") - 1
+        inside = (left >= 0) & (left < len(filled) - 1) & ~has
+        near = np.zeros(cols, bool)
+        near[inside] = (filled[left[inside] + 1] - filled[left[inside]]) <= reach
+        for values in (v, r, cv, cr):
+            values[near] = np.interp(every[near], filled, values[filled])
+        has |= near
     return has, v, r, cv, cr
 
 
@@ -167,7 +179,7 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
         compare = (ref or {}).get(t.id) or t.reference or groups[0]["id"]
         item = {"t": t, "rel_open": rel_open, "open": open_, "rel_change": rel_change, "change": change, "how": how,
                 "compare": compare, "full": float((full or {}).get(t.id) or t.full_at or 2), "y": height,
-                "high": float(t.store.about.get("high") or 0)}
+                "high": float(t.store.about.get("high") or 0), "gap": float(got["level"] or t.store.step)}
         if several:
             height += 16 * S
             item["y"] = height
@@ -192,20 +204,26 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
         scores = [bx["score"] for bx in found if bx["score"] is not None]
         lo_s, hi_s = (min(scores), max(scores)) if scores else (0.0, 0.0)
         placed, ends = [], []
+        f_words = _font(9.5 * S)
         for bx in sorted(found, key=lambda bx: min((bx["start"] - tss) * strand, (bx["end"] - tss) * strand)):
             r0, r1 = sorted(((bx["start"] - tss) * strand, (bx["end"] - tss) * strand))
             if r1 < a or r0 > b:
                 continue
             x0 = x_at(max(a, r0))
             x1 = max(x_at(min(b, r1)), x0 + 2 * S)
-            lane = next((i for i, e in enumerate(ends) if e + 3 * S <= x0), None)
+            tw = measure.textlength(bx["label"], font=f_words) if bx["label"] else 0
+            # its words on its right when the picture has room there, else on its left
+            on_left = bool(tw) and x1 + 4 * S + tw > W - S
+            left = x0 - (tw + 4 * S if on_left else 0)
+            right = x1 + (tw + 4 * S if tw and not on_left else 0)
+            lane = next((i for i, e in enumerate(ends) if e + 4 * S <= left), None)
             if lane is None:
-                lane = len(ends) if len(ends) < 3 else 2
+                lane = len(ends) if len(ends) < 4 else min(range(len(ends)), key=lambda i: ends[i])
                 if lane == len(ends):
                     ends.append(0)
-            ends[lane] = x1
+            ends[lane] = right
             shade = 1.0 if bx["score"] is None or hi_s <= lo_s else (bx["score"] - lo_s) / (hi_s - lo_s)
-            placed.append((x0, x1, lane, bx["label"], shade))
+            placed.append((x0, x1, lane, bx["label"], shade, on_left, tw))
         box_lanes = max(1, len(ends))
         box_plan.append({"t": t, "y": height, "lanes": box_lanes, "placed": placed})
         height += box_lanes * 13 * S + 8 * S
@@ -229,28 +247,33 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
     lo_g, hi_g = (tss + a, tss + b) if strand == 1 else (tss - b, tss - a)
     pen.text((0, 30 * S), f"{chrom}:{int(lo_g):,}–{int(hi_g):,} · {project.genome.name} · in the direction of "
              f"{where['gene']['name']}", font=f_small, fill=INK3)
-    first = plan[0] if plan else None
-    if first is not None:
-        groups = first["t"].store.groups
-        axis = first["t"].store.axis
-        full_ = first["full"]
-        name = {"mean": "the mean", ABOVE: "the row above"}.get(first["compare"]) or next(
-            (g["label"] for g in groups if g["id"] == first["compare"]), groups[0]["label"])
-        left = f"more open towards {axis['low']}" if axis else f"less open than {name}"
-        right = f"towards {axis['high']}" if axis else "more open"
+    def legend(item: dict, y: int) -> None:
+        """What a track's colours say, at the right end of a line: compared with what, and the
+        change at which the colour is full."""
+        groups = item["t"].store.groups
+        axis = item["t"].store.axis
+        full_ = 2 if axis else item["full"]
+        if not axis and len(groups) < 2:
+            return
+        name = {"mean": "the mean", ABOVE: "the row above"}.get(item["compare"]) or next(
+            (g["label"] for g in groups if g["id"] == item["compare"]), groups[0]["label"])
+        left = f"more open towards {axis['low']}" if axis else f"less than {name}"
+        right = f"towards {axis['high']}" if axis else "more"
         lo_text = {2: "½×", 4: "¼×", 8: "⅛×"}.get(full_, f"1/{full_:g}×")
-        rw = pen.textlength(right, font=f_small)
-        x = W - rw
-        pen.text((x, 8 * S), right, font=f_small, fill=INK2)
+        x = W - pen.textlength(right, font=f_small)
+        pen.text((x, y), right, font=f_small, fill=INK2)
         x -= 6 * S + pen.textlength(f"{full_:g}×", font=f_mono)
-        pen.text((x, 8 * S), f"{full_:g}×", font=f_mono, fill=INK3)
-        x -= 6 * S + 90 * S
-        ramp = _mix(np.abs(np.linspace(-1, 1, 90 * S)), np.linspace(-1, 1, 90 * S) < 0)
-        image.paste(Image.fromarray(np.repeat(ramp[None].astype(np.uint8), 8 * S, axis=0)), (int(x), 10 * S))
+        pen.text((x, y), f"{full_:g}×", font=f_mono, fill=INK3)
+        x -= 6 * S + 70 * S
+        ramp = _mix(np.abs(np.linspace(-1, 1, 70 * S)), np.linspace(-1, 1, 70 * S) < 0)
+        image.paste(Image.fromarray(np.repeat(ramp[None].astype(np.uint8), 7 * S, axis=0)), (int(x), y + 3 * S))
         x -= 6 * S + pen.textlength(lo_text, font=f_mono)
-        pen.text((x, 8 * S), lo_text, font=f_mono, fill=INK3)
+        pen.text((x, y), lo_text, font=f_mono, fill=INK3)
         x -= 6 * S + pen.textlength(left, font=f_small)
-        pen.text((x, 8 * S), left, font=f_small, fill=INK2)
+        pen.text((x, y), left, font=f_small, fill=INK2)
+
+    if plan and not several:
+        legend(plan[0], 8 * S)
 
     # the ruler: bases from the gene's start
     ry = 68 * S
@@ -335,6 +358,7 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
         colour_ref = max(most, item["high"] / 3)
         if several:
             pen.text((0, y - 15 * S), t.label, font=_font(10.5 * S, True), fill=INK2)
+            legend(item, y - 16 * S)
         mean = open_.mean(axis=1) if len(open_) else np.zeros(0, np.float32)
         mean_change = change.mean(axis=1) if change is not None else None
 
@@ -346,7 +370,7 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
 
         def strip(yy: int, gi: int, sh: int) -> None:
             r_, rc_ = reference(gi)
-            has, _v, _r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, gi, r_, rc_)
+            has, _v, _r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, gi, r_, rc_, gap=item["gap"])
             d = np.clip(np.log2((cv + 0.03) / (cr + 0.03)) / math.log2(full_), -1, 1)
             strength = np.abs(d) * np.minimum(1, np.maximum(cv, cr) / (0.12 * colour_ref)) * has
             image.paste(Image.fromarray(np.repeat(_mix(strength, d < 0)[None].astype(np.uint8), sh, axis=0)), (G, yy))
@@ -356,14 +380,14 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
             layout_rows.append({"track": t.id, "what": "trend", "top": y, "bottom": y + TH})
             layout_rows.append({"track": t.id, "what": "band", "top": y + TH + 5 * S, "bottom": y + TH + 5 * S + BAND})
             has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, n - 1, open_[:, 0],
-                                         change[:, 0] if change is not None else None)
-            _h, quiet, *_ = _columns(rel_open, np.c_[open_, mean], None, None, a, b, cols, n, None, None)
+                                         change[:, 0] if change is not None else None, gap=item["gap"])
+            _h, quiet, *_ = _columns(rel_open, np.c_[open_, mean], None, None, a, b, cols, n, None, None, gap=item["gap"])
             row(y, has, quiet, quiet, cv, cr, most, False, full_)
             label_lines(y + 3 * S, [(t.store.axis["label"], f_label, INK),
                                     (f"from {t.store.axis['low']} to {t.store.axis['high']}", f_small, INK3)], y + TH)
             by = y + TH + 5 * S
             at = np.array([g.get("position", i) for i, g in enumerate(groups)], np.float64)
-            per = [_columns(rel_open, open_, None, None, a, b, cols, gi, mean, None) for gi in range(n)]
+            per = [_columns(rel_open, open_, None, None, a, b, cols, gi, mean, None, gap=item["gap"]) for gi in range(n)]
             values = np.stack([p[1] for p in per])  # groups x columns
             m = per[0][2]
             pos = at[0] + (at[-1] - at[0]) * np.arange(BAND) / (BAND - 1)
@@ -379,7 +403,7 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
         if how == "band":
             first = item["first"]
             layout_rows.append({"track": t.id, "group": groups[first]["id"], "top": y, "bottom": y + TH})
-            has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, first, None, None)
+            has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, first, None, None, gap=item["gap"])
             row(y, has, v, v, v, v, most, True, full_)
             label_lines(y + 3 * S, [(groups[first]["label"], f_label, INK), (groups[first].get("note", ""), f_small, INK3)],
                         y + TH)
@@ -399,7 +423,7 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
             layout_rows.append({"track": t.id, "group": g["id"], "top": y, "bottom": y + TH})
             is_ref = gi == 0 if compare == ABOVE else g["id"] == compare
             r_, rc_ = reference(gi)
-            has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, gi, r_, rc_)
+            has, v, r, cv, cr = _columns(rel_open, open_, rel_change, change, a, b, cols, gi, r_, rc_, gap=item["gap"])
             row(y, has, r if not is_ref else v, v, cv, cr, most, is_ref, full_)
             against = "the mean" if compare == "mean" else groups[max(0, gi - 1)]["label"] if compare == ABOVE else next(
                 (x["label"] for x in groups if x["id"] == compare), "")
@@ -412,12 +436,11 @@ def draw(project: Project, gene: str, *, view: tuple[float, float] | None = None
         t, y, box_lanes = item["t"], item["y"], item["lanes"]
         pen.rectangle([G, y, W - S, y + box_lanes * 13 * S + 2 * S], fill=WELL)
         f_box = _font(9.5 * S)
-        for i, (x0, x1, lane, label, shade) in enumerate(item["placed"]):
+        for x0, x1, lane, label, shade, on_left, tw in item["placed"]:
             top = y + 2 * S + lane * 13 * S
             pen.rectangle([x0, top, x1, top + 10 * S], fill=(*INK, int(255 * (0.35 + 0.5 * shade))))
-            nxt = next((q[0] for q in item["placed"][i + 1:] if q[2] == lane), W - S)
-            if label and x1 + 4 * S + pen.textlength(label, font=f_box) < nxt - 3 * S:
-                pen.text((x1 + 4 * S, top - S), label, font=f_box, fill=INK2)
+            if label:
+                pen.text((x0 - 4 * S - tw if on_left else x1 + 4 * S, top - S), label, font=f_box, fill=INK2)
         label_lines(y, [(t.label, f_label, INK)], y + box_lanes * 13 * S)
         layout_rows.append({"track": t.id, "what": "boxes", "top": y, "bottom": y + box_lanes * 13 * S + 2 * S})
 
