@@ -140,3 +140,16 @@ canvas.pick { cursor: pointer; }
 .dna-btns { display: inline-flex; gap: 5px; }
 #dna-cv { cursor: grab; touch-action: pan-y; }
 #dna-cv.grab { cursor: grabbing; }
+
+/* the page opened as a figure: the picture of the place, live; the viewer's own controls are away */
+:root[data-figure="true"] .top, :root[data-figure="true"] .controls, :root[data-figure="true"] #stage,
+:root[data-figure="true"] #hint, :root[data-figure="true"] #changes { display: none; }
+.figure { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.figure[hidden] { display: none; }
+.figure-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.figure-btns { display: flex; gap: 6px; flex: none; }
+.figure-stage { position: relative; background: #fff; border-radius: 6px; padding: 10px 12px; touch-action: none; user-select: none; cursor: crosshair; }
+.figure-stage.grab { cursor: grabbing; }
+.figure-stage img { display: block; width: 100%; height: auto; pointer-events: none; }
+.figure-stage[data-busy="true"] img { opacity: .82; }
+.fig-line { position: absolute; width: 1px; background: rgba(24, 28, 33, .45); pointer-events: none; }

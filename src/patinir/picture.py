@@ -114,7 +114,7 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
          draw: dict[str, str] | None = None, full: dict[str, float] | None = None, width: int = 1000,
          scale: int = 2, annotations: list[dict] | None = None, context: tuple[float, float] | None = None,
          dna=None, overview=None, show: list[str] | None = None, effect: bool = False,
-         logos: list[str] | None = None) -> tuple[bytes, dict]:
+         logos: list[str] | None = None, fast: bool = False) -> tuple[bytes, dict]:
     """The PNG of ``gene``'s surroundings in a project: its window, or ``view`` (from, to: bases
     from the gene's start, in its direction). ``ref``, ``draw`` and ``full`` say, per track id,
     what the page's *Compare with*, *Draw* and *Full colour at* would; ``annotations`` marks
@@ -142,7 +142,9 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
     Also answers where things are in the picture, in its pixels, for whoever draws on it: the
     left and right edge of the tracks and the bases they stand for (``x = left + (base - from)
     / (to - from) * (right - left)``, bases counted from the gene's start in its direction; with
-    several views the same for each in ``panels``), and each row's or band's top and bottom."""
+    several views the same for each in ``panels``, for the stretch above in ``context`` and for
+    each piece of DNA in ``pieces``), and each row's or band's top and bottom. ``fast`` writes
+    the PNG quickly rather than small, for a page that draws it again at every move."""
     from PIL import Image, ImageDraw
 
     from .server import locus as locus_of
@@ -857,10 +859,17 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                     cell(q, i, y, letter, True)
             y += 19 * S
     out = io.BytesIO()
-    image.save(out, "PNG", optimize=True)
-    panels = [{"left": p["x0"], "right": p["x0"] + p["cols"], "from": p["a"], "to": p["b"]} for p in P]
-    layout = {"width": W, "height": height, **panels[0], "panels": panels, "gene": where["gene"]["name"],
-              "chrom": chrom, "tss": tss, "strand": strand, "rows": layout_rows + over_rows}
+    if fast:
+        image.save(out, "PNG", compress_level=1)
+    else:
+        image.save(out, "PNG", optimize=True)
+    tracks_top = fan_y if opens else 0
+    panels = [{"left": p["x0"], "right": p["x0"] + p["cols"], "from": p["a"], "to": p["b"], "top": tracks_top,
+               "bottom": piece_y} for p in P]
+    layout = {"width": W, "height": height, "scale": S, **panels[0], "panels": panels, "gene": where["gene"]["name"],
+              "chrom": chrom, "tss": tss, "strand": strand, "rows": layout_rows + over_rows,
+              "pieces": [{"panel": P.index(q["p"]), "left": q["p"]["x0"], "right": q["p"]["x0"] + q["p"]["cols"],
+                          "from": q["d0"], "to": q["d1"], "top": piece_y, "bottom": height} for q in pieces]}
     if opens:
-        layout["context"] = {"left": G, "right": G + total, "from": ca, "to": cb}
+        layout["context"] = {"left": G, "right": G + total, "from": ca, "to": cb, "top": 0, "bottom": fan_y}
     return out.getvalue(), layout

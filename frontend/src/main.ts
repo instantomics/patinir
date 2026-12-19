@@ -6,6 +6,7 @@
  * The landscape is read by place and by zoom: whenever the view moves, the stretch in view is
  * asked for at the zoom that fits the drawing, from one gene's surroundings to the chromosome.
  */
+import { figure } from "./figure";
 import "./style.css";
 import {
   floats, get, ints,
@@ -1263,6 +1264,11 @@ async function start(): Promise<void> {
     return;
   }
   document.title = `${project.title} · patinir`;
+  if (want.get("figure")) {
+    // opened as a figure: the picture of the place itself, live (figure.ts); nothing of the rest
+    figure(want, project);
+    return;
+  }
   // steps along an axis are read against their mean
   for (const t of project.tracks) scene.ref[t.id] = t.axis ? "mean" : t.reference;
   for (const t of project.tracks) scene.draw[t.id] = drawOf(t);

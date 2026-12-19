@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>patinir</title>
-    <script type="module" crossorigin src="./assets/patinir-C7g1JukN.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/patinir-BFuPEN8d.css">
+    <script type="module" crossorigin src="./assets/patinir-BVl2xcPL.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/patinir-DlkftClq.css">
   </head>
   <body>
     <main class="wrap">
@@ -20,6 +20,22 @@
           <div class="menu" id="gene-menu" hidden></div>
         </div>
       </header>
+
+      <section class="figure" id="figure" hidden>
+        <div class="figure-bar">
+          <span class="lab" id="fig-readout"></span>
+          <span class="figure-btns">
+            <button type="button" class="btn" id="fig-reset">As the figure</button>
+            <button type="button" class="btn" id="fig-full">All of the viewer</button>
+          </span>
+        </div>
+        <div class="figure-stage" id="fig-stage">
+          <img id="fig-img" alt="The place as its figure draws it: the genes, the tracks of each view and the bases of a piece" draggable="false" />
+          <div class="fig-line" id="fig-line" hidden></div>
+        </div>
+        <div class="note" id="fig-note" hidden></div>
+        <p class="hint">Scroll over a part to zoom it and drag to move it: the stretch above, each view and the bases, each on its own. Click a place in a view and its bases open below.</p>
+      </section>
 
       <section class="controls" aria-label="What to show">
         <div class="refs" id="refs"></div>

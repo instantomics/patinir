@@ -137,6 +137,78 @@ def locus(project: Project, gene: str) -> dict:
             "strand": known["strand"], "window": [-100_000, 100_000], "tracks": []}
 
 
+def _stretches(name: str, text: str) -> list[tuple[float, float]]:
+    out = []
+    for part in [p for p in text.split(";") if p.strip()]:
+        try:
+            a, b = (float(x) for x in part.split(","))
+        except ValueError:
+            raise HTTPException(422, f"{name} is from,to in bases from the gene's start (several with ; between)") from None
+        if b > a:
+            out.append((a, b))
+    return out
+
+
+def _named(project: Project, name: str, text: str, together: bool = False):
+    """Tracks by their id or their place (1 is the first): ``all``, or ``1,3``; with ``together``
+    ``1+2`` is two tracks in one row."""
+    ids = [t.id for t in project.tracks]
+    if text.strip() == "all":
+        return True
+    rows = []
+    for part in [p for p in text.split(",") if p.strip()]:
+        row = []
+        # in an address a + arrives as a space: both put tracks in one row
+        for one in part.replace("+", " ").split() if together else [part]:
+            one = one.strip()
+            if one in ids:
+                row.append(one)
+            elif one.isdigit() and 1 <= int(one) <= len(ids):
+                row.append(ids[int(one) - 1])
+            else:
+                raise HTTPException(422, f"{name}: no track {one!r} (an id, or its place: 1 is the first of {len(ids)})")
+        rows.append(row if len(row) > 1 else row[0])
+    return rows
+
+
+def _per_track(project: Project, text: str, number: bool = False) -> dict | None:
+    """``value`` for every track, or ``track:value;track:value``."""
+    if not text.strip():
+        return None
+    out = {}
+    for part in text.split(";"):
+        track, colon, value = part.rpartition(":")
+        for t in project.tracks:
+            if not colon or t.id == track:
+                out[t.id] = float(value) if number else value
+    return out
+
+
+def figure(project: Project, gene: str, *, view: str = "", context: str = "", dna: str = "", overview: str = "",
+           show: str = "", effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
+           width: int = 1000, density: int = 2) -> dict:
+    """A place as the picture draws it, with where things are in it: what the page shows when it
+    is opened as a figure, and asks again at every move (``picture.draw`` says what each may be;
+    tracks are named by their id or their place)."""
+    try:
+        from .picture import draw as draw_picture
+    except ImportError:
+        raise HTTPException(501, "a figure needs Pillow: pip install 'patinir[picture]'") from None
+    views = _stretches("view", view)
+    wide = _stretches("context", context)
+    try:
+        png, layout = draw_picture(
+            project, gene, view=views[:6] or None, context=wide[0] if wide else None, dna=_stretches("dna", dna)[:6] or None,
+            overview=_named(project, "overview", overview, together=True) if overview.strip() else None,
+            show=(None if (found := _named(project, "show", show)) is True else found) if show.strip() else None,
+            effect=effect, logos=[m.strip() for m in logos.split(",") if m.strip()][:6] or None,
+            ref=_per_track(project, ref), draw=_per_track(project, draw), full=_per_track(project, scale, number=True),
+            width=max(480, min(1600, width)), scale=2 if density >= 2 else 1, fast=True)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {"png": base64.b64encode(png).decode(), "layout": layout}
+
+
 def window(project: Project, track: str, gene: str) -> dict:
     """A track's values around a gene: groups x positions, little-endian float32 as base64."""
     t = project.track(track)
@@ -268,6 +340,13 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
     @router.get("/api/project")
     def get_project(project: Project = ProjectDep) -> dict:
         return describe(project)
+
+    @router.get("/api/picture")
+    def get_picture(gene: str, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
+                    effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
+                    width: int = 1000, density: int = 2, project: Project = ProjectDep) -> dict:
+        return figure(project, gene, view=view, context=context, dna=dna, overview=overview, show=show, effect=effect,
+                      logos=logos, ref=ref, draw=draw, scale=scale, width=width, density=density)
 
     @router.get("/api/search")
     def get_search(q: str = Query(""), project: Project = ProjectDep) -> list[dict]:
