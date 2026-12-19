@@ -281,6 +281,18 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                 elif t.draw == "points" and p["a"] <= (r0 + r1) / 2 <= p["b"]:
                     x = xp(p, (r0 + r1) / 2)
                     placed.append((x, x, 0, bx["label"], shade, bool(tw) and x + 6 * S + tw > edge, tw))
+            if t.draw == "arcs":
+                # each bow's words over its top, on the first line with room: the lines above the bows
+                lines: list[float] = []
+                for i, (x0, x1, _l, words, shade, _o, tw) in sorted(enumerate(placed), key=lambda e: e[1][0] + e[1][1]):
+                    mid = (x0 + x1) / 2
+                    if not tw or not p["x0"] <= mid <= edge:
+                        continue
+                    lx = min(edge - tw, max(p["x0"], mid - tw / 2))
+                    line = next((k for k, end in enumerate(lines) if end + 8 * S <= lx), len(lines))
+                    lines[line:line + 1] = [lx + tw]
+                    placed[i] = (x0, x1, line, words, shade, False, tw)
+                return placed, max(1, min(4, len(lines))) * 11 * S + 23 * S
             return placed, 34 * S
         for bx in sorted(found, key=lambda bx: min((bx["start"] - tss) * strand, (bx["end"] - tss) * strand)):
             r0, r1 = sorted(((bx["start"] - tss) * strand, (bx["end"] - tss) * strand))
@@ -628,13 +640,14 @@ def draw(project: Project, gene: str, *, view=None, ref: dict[str, str] | None =
                     ink = (*INK, int(255 * (0.4 + 0.5 * shade)))
                     a0, a1 = x0 - p["x0"], x1 - p["x0"]
                     if kind == "arcs":
-                        rise = min(h - 16 * S, max(7 * S, (a1 - a0) * 0.3))
+                        rise = min(17 * S, max(7 * S, (a1 - a0) * 0.3))
                         lp.arc([a0, base - rise, max(a1, a0 + 2 * S), base + rise], 180, 360, fill=ink, width=max(2, round(1.4 * S)))
                         for foot in (a0, a1):
                             lp.ellipse([foot - 2 * S, base - 2 * S, foot + 2 * S, base + 2 * S], fill=ink)
                         if label and 0 <= (a0 + a1) / 2 <= p["cols"]:
                             lx = min(p["cols"] - tw, max(0, (a0 + a1) / 2 - tw / 2))
-                            lp.text((lx, base - rise - 13 * S), label, font=f_box, fill=INK2)
+                            if _lane < 4:  # the line its row gave it (place_boxes)
+                                lp.text((lx, _lane * 11 * S), label, font=f_box, fill=INK2)
                     else:
                         top = base - (0.35 + 0.65 * shade) * (h - 12 * S)
                         lp.line([(a0, base), (a0, top)], fill=ink, width=max(2, round(1.2 * S)))
