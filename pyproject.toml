@@ -38,6 +38,10 @@ chromatinhd = [
     "pandas",
     "numcodecs",
 ]
+# reading a saved view's file (Project.from_view, patinir serve x.chromatin.yaml)
+view = [
+    "pyyaml",
+]
 # a place as a picture (patinir.picture)
 picture = [
     "pillow",

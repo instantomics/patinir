@@ -127,3 +127,35 @@ def test_a_model_is_opened_in_the_viewer(tmp_path):
     assert [t["label"] for t in per["tracks"]] == ["one", "two"] and per["largest"] == 399.0
     page = client.get("/")
     assert "frame-ancestors 'self'" in page.headers["content-security-policy"]
+
+
+def test_a_view_is_built_in_python_and_saved(tmp_path):
+    """Tracks added and removed, a stretch marked, then a picture and the view's file: what a
+    script does, and does again when something changes."""
+    from patinir import View
+    from patinir.project import Project
+
+    rng = np.random.default_rng(2)
+    values = rng.random((3, 4000)).astype(np.float32)
+    values[1, 1900:2100] *= 0.2  # the first variant closes the gene's start
+    view = View("Abc1", chrom="chr1", tss=5000, strand=-1, genome="tiny", title="Variants of Abc1")
+    view.add_track("Accessibility", values, groups=["Reference", "GG>CC", "site off"], start=3000,
+                   changes=["", "4501-4502 GG>CC", "4601 A>T"], full_at=8)
+    view.add_track("RNA", values * 2, groups=["Reference", "GG>CC", "site off"], start=3000, draw="band")
+    view.add_track("A model the host keeps", data="dat_abc")
+    view.mark("chr1", 4501, 4502, "the change").remove("RNA")
+    assert [t["id"] for t in view.tracks] == ["accessibility", "a-model-the-host-keeps"]
+
+    png = view.picture(tmp_path / "abc1.png", view=(-800, 800))
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and (tmp_path / "abc1.png").stat().st_size == len(png)
+    rows = view.layout(view=(-800, 800))["rows"]
+    assert [r["group"] for r in rows] == ["reference", "gg-cc", "site-off"]
+
+    saved = view.save("Abc1 variants", tmp_path)
+    assert saved.name == "abc1-variants.chromatin.yaml" and (tmp_path / "abc1-variants.accessibility.zarr.zip").is_file()
+    again = Project.from_file(saved)  # what the viewer opens: the track with its store, the mark
+    assert [(t.label, t.full_at, len(t.store.groups)) for t in again.tracks] == [("Accessibility", 8, 3)]
+    assert again.annotations == [{"chrom": "chr1", "start": 4500, "end": 4502, "label": "the change"}]
+    edits = again.tracks[0].store.about["source"]["variants"]
+    assert [v["edits"] for v in edits] == [[[4500, "G", "C"], [4501, "G", "C"]], [[4600, "A", "T"]]]
+

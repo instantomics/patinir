@@ -86,7 +86,10 @@ def main(argv: list[str] | None = None) -> int:
         from .server import create_app
 
         what = Path(args.what)
-        project = Project.from_file(what) if what.suffix == ".toml" else Project.of_store(what, args.genome)
+        if what.suffix in (".yaml", ".yml"):  # a saved view (View.save)
+            project = Project.from_view(what, args.genome)
+        else:
+            project = Project.from_file(what) if what.suffix == ".toml" else Project.of_store(what, args.genome)
         uvicorn.run(create_app(project), host=args.host, port=args.port)
     return 0
 

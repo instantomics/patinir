@@ -162,6 +162,8 @@ class Project:
 
         Paths are taken from the file's folder."""
         path = Path(path)
+        if path.suffix in (".yaml", ".yml"):
+            return cls.from_view(path)
         with open(path, "rb") as handle:
             spec = tomllib.load(handle)
         here = path.parent
@@ -176,6 +178,28 @@ class Project:
         per_base = [PerBase.load(here / b["file"], b.get("title")) for b in spec.get("per_base", [])]
         return cls(spec.get("title", path.stem), genome, tracks, spec.get("start", {}), per_base,
                    list(spec.get("annotations", [])))
+
+    @classmethod
+    def from_view(cls, path: str | Path, genome: str | Path | None = None) -> Project:
+        """A saved view (``View.save``: ``<name>.chromatin.yaml`` with its tracks' stores beside
+        it). Tracks named by a host's data id are left out: only the host opens those."""
+        try:
+            import yaml
+        except ImportError:
+            raise ImportError("reading a view's file needs PyYAML: pip install 'patinir[view]'") from None
+        path = Path(path)
+        spec = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        tracks = []
+        for i, t in enumerate(spec.get("tracks") or []):
+            if not t.get("store"):
+                continue
+            store = AccessibilityStore(path.parent / t["store"])
+            tracks.append(Track(f"track{i + 1}", t.get("label") or store.path.stem, store=store, reference=t.get("compare"),
+                                draw=t.get("draw"), full_at=t.get("full_at")))
+        name = spec.get("genome") or (tracks[0].store.genome if tracks else "")
+        marks = [{**m, "start": int(m["start"]) - 1} for m in spec.get("annotations") or []]
+        return cls(spec.get("title") or path.stem, Genome.from_folder(genome) if genome else Genome(name), tracks,
+                   {"gene": spec["gene"]} if spec.get("gene") else {}, [], marks)
 
     @classmethod
     def of_store(cls, store: str | Path, genome: str | Path | None = None, title: str | None = None) -> Project:

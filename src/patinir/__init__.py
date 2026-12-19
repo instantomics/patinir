@@ -13,5 +13,6 @@ from .motifs import Motif, read_meme, scan
 from .project import Genome, PerBase, Project, Track
 from .store import AccessibilityStore
 from .twobit import TwoBit
+from .view import View
 
-__all__ = ["AccessibilityStore", "Annotation", "Fasta", "Genome", "Motif", "PerBase", "Project", "Track", "TwoBit", "read_meme", "scan"]
+__all__ = ["AccessibilityStore", "Annotation", "Fasta", "Genome", "Motif", "PerBase", "Project", "Track", "TwoBit", "View", "read_meme", "scan"]

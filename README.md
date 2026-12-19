@@ -7,6 +7,35 @@ who painted wide landscapes seen from above.
 The first thing it opens is the positional output of a [ChromatinHD](https://github.com/DeplanckeLab/ChromatinHD)
 *diff* model: the plot ChromatinHD draws per gene, as something to move around in.
 
+```bash
+pip install "patinir[serve,picture,view]"
+```
+
+## A view, in Python
+
+A view is built step by step in a script, and built again when something changes: tracks added
+and removed, stretches marked, then saved, drawn or served.
+
+```python
+import patinir
+
+view = patinir.View("Wnt2", chrom="chr6", tss=18030584, strand=-1, genome="GRCm39")
+# numbers along the genome, groups x bases: a model's predictions for a sequence and variants
+# of it, coverage, anything; the first group is what the others are compared with
+view.add_track("Accessibility", values, groups=["Reference", "GATA swap"], start=17930579,
+               changes=["", "17942483-17942484 TC>CT"], draw="rows", full_at=8)
+view.add_track("Measured", store="lsec.zarr.zip", compare="CTL")   # a store that exists
+view.mark("chr6", 17991550, 17991970, "intron stretch")
+view.remove("Measured")
+
+view.picture("wnt2.png", view=(30000, 95000))   # a PNG of a stretch (bases from the gene's start)
+view.save("wnt2-variants", "out")               # out/wnt2-variants.chromatin.yaml and its stores
+```
+
+`patinir serve out/wnt2-variants.chromatin.yaml --genome genomes/GRCm39` opens it in the viewer.
+`View.around(store, "Wnt2")` takes the gene's place from a store that has it; `view.layout()`
+says where the rows are in the picture, in pixels, for whoever draws on it.
+
 ## What it shows
 
 - **The change**, a row a group: where it is more open (red) or less open (blue) than the group
