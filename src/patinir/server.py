@@ -10,6 +10,7 @@ under any path (``/datasets/{id}/viewer``) as long as the page's address ends in
 from __future__ import annotations
 
 import base64
+import re
 from collections.abc import Callable
 from importlib import resources
 
@@ -103,7 +104,8 @@ def search(project: Project, text: str, limit: int = 20) -> list[dict]:
 def _stretches(name: str, text: str) -> list:
     out: list = []
     for part in [p for p in text.split(";") if p.strip()]:
-        if ":" in part:  # the genome's own positions (chr6:17991186-17992335): the model counts them
+        if ":" in part or not re.fullmatch(r"[\s\d.,+-]+", part):
+            # the genome's own positions (chr6:17991186-17992335), or a region's name: the model counts them
             out.append(part.strip())
             continue
         try:

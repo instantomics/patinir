@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -115,6 +116,21 @@ class PerBase:
         return out
 
 
+def read_regions(said) -> dict:
+    """The regions a view's file names: ``{name: "chr6:17991186-17992335"}`` or ``{name: {at: …,
+    label: …}}`` (the genome's own positions, one-based, both ends in), as name -> {chrom, start,
+    end, label}."""
+    out = {}
+    for name, value in (said or {}).items():
+        place, label = (value.get("at"), value.get("label")) if isinstance(value, dict) else (value, "")
+        found = re.fullmatch(r"\s*([\w.]+):\s*([\d,]+)\s*[-–]\s*([\d,]+)\s*", str(place))
+        if found is None:
+            raise ValueError(f"the region {name!r} is at the genome's own positions (chr6:17991186-17992335), not {place!r}")
+        first, last = sorted(int(x.replace(",", "")) for x in found.groups()[1:])
+        out[str(name)] = {"chrom": found[1], "start": first, "end": last, "label": str(label or "")}
+    return out
+
+
 class Boxes:
     """Stretches of the genome with a few words each (peaks, elements, anything with a start
     and an end): what a track of the kind ``boxes`` draws. Kept in memory, by chromosome."""
@@ -216,6 +232,9 @@ class Project:
     #: "logos": […], "effect": true}``, stretches as [from, to] from the gene's start or as
     #: ``"chr6:17991186-17992335"``, tracks by their label, id or place
     figures: dict = field(default_factory=dict)
+    #: named regions (an enhancer, a promoter): said once, drawn with their name in every figure,
+    #: and what a figure may name instead of positions: name -> {chrom, start, end, label}
+    regions: dict = field(default_factory=dict)
 
     @classmethod
     def from_file(cls, path: str | Path) -> Project:
@@ -279,7 +298,8 @@ class Project:
         name = spec.get("genome") or (tracks[0].store.genome if tracks else "")
         marks = [{**m, "start": int(m["start"]) - 1} for m in spec.get("annotations") or []]
         return cls(spec.get("title") or path.stem, Genome.from_folder(genome) if genome else Genome(name), tracks,
-                   {"gene": spec["gene"]} if spec.get("gene") else {}, [], marks, dict(spec.get("figures") or {}))
+                   {"gene": spec["gene"]} if spec.get("gene") else {}, [], marks, dict(spec.get("figures") or {}),
+                   read_regions(spec.get("regions")))
 
     @classmethod
     def of_store(cls, store: str | Path, genome: str | Path | None = None, title: str | None = None) -> Project:

@@ -159,9 +159,14 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
     assert [p["from"] for p in opened["panels"]] == [-700, 300] and opened["context"]["to"] == 700
     assert [r.get("group") or r["what"] for r in opened["rows"]] == ["reference", "gg-cc", "site-off", "overview"]
     # two places that are linked, as a bow; the change of each row as a number
-    view.add_boxes("Links", [("chr1", 4450, 5000, "linked")], draw="arcs")
+    view.add_boxes("Links", [("chr1", 4450, 5000, "linked", -0.4)], draw="links")
     assert view.layout(view=(-800, 800), effect=True)["rows"][-1]["what"] == "arcs"
     view.remove("Links")
+    # a region named once: a figure names it instead of positions, and every drawing has its row
+    view.region("E1", "chr1", 4301, 4700, "the near one")
+    named = view.layout(view=["E1"])
+    shown = named["panels"][0]  # the region (301 to 701 from the start, the other strand) with room around it
+    assert shown["from"] < 301 and shown["to"] > 701 and named["rows"][-2]["what"] == "regions"
     # a figure said once, under a name, with the genome's own positions: the view's file keeps it
     view.figure("two", views=["chr1:4301-4700", "chr1:5301-5700"], overview=[["accessibility"]], show=["accessibility"])
     assert [p["from"] for p in view.layout(figure="two")["panels"]] == [-699, 301]  # the gene reads the other strand
@@ -186,6 +191,7 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
                                              {"start": 5199, "end": 5300, "label": "another", "score": 1.0}]
     assert again.annotations == [{"chrom": "chr1", "start": 4500, "end": 4502, "label": "the change"}]
     assert again.figures["two"]["show"] == ["Accessibility"]  # in the file a track goes by its label
+    assert again.regions["E1"] == {"chrom": "chr1", "start": 4301, "end": 4700, "label": "the near one"}
     edits = again.tracks[0].store.about["source"]["variants"]
     assert [v["edits"] for v in edits] == [[[4500, "G", "C"], [4501, "G", "C"]], [[4600, "A", "T"]]]
 

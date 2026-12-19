@@ -50,6 +50,7 @@ class View:
         self.tracks: list[dict] = []
         self.marks: list[dict] = []
         self.figures: dict[str, dict] = {}
+        self.regions: dict[str, dict] = {}
         self._made: tempfile.TemporaryDirectory | None = None
 
     @classmethod
@@ -133,8 +134,8 @@ class View:
         darker box; or ``bed``: a BED file; or ``data``: the id a host knows such a file by.
         ``draw``: ``"arcs"`` draws each stretch as a bow from its start to its end (two places
         that are linked), ``"points"`` as a pin at its middle, taller for a higher score."""
-        if draw not in (None, "boxes", "arcs", "points"):
-            raise ValueError("a track of boxes is drawn as boxes, arcs or points")
+        if draw not in (None, "boxes", "links", "arcs", "points"):
+            raise ValueError("a track of boxes is drawn as boxes, links or points")
         if sum(x is not None for x in (boxes, bed, data)) != 1:
             raise ValueError("a track of boxes is rows, a BED file or a data id: one of them")
         tid = id or _slug(label)
@@ -187,6 +188,16 @@ class View:
         self.figures[name] = {k: v for k, v in said.items() if v is not None}
         return self
 
+    def region(self, name: str, chrom: str, start: int, end: int, label: str = "") -> View:
+        """Name a region (an enhancer, a promoter: ``"E1"``), in the genome's own positions (one-based,
+        both ends in), with a few words on what it is. It is said once: every figure draws it
+        with its name, a figure may name it instead of positions (``views=["E1", "E2"]``), and a
+        text refers to it by that name."""
+        if end < start:
+            raise ValueError("a region ends after it starts")
+        self.regions[str(name)] = {"chrom": chrom, "start": int(start), "end": int(end), "label": label}
+        return self
+
     def unmark(self, label: str | None = None) -> View:
         """Take marks away: those with this label, or all."""
         self.marks = [] if label is None else [m for m in self.marks if m["label"] != label]
@@ -234,7 +245,7 @@ class View:
 
                 genome.genes = Annotation.load(self.genes)
         marks = [{**m, "start": m["start"] - 1} for m in self.marks]
-        return Project(self.title, genome, tracks, {"gene": self.gene}, [], marks, dict(self.figures))
+        return Project(self.title, genome, tracks, {"gene": self.gene}, [], marks, dict(self.figures), dict(self.regions))
 
     def picture(self, path: str | Path | None = None, **how) -> bytes:
         """The view as a PNG (``picture.draw`` says what ``how`` may be: ``view=(from, to)`` …);
@@ -284,6 +295,11 @@ class View:
         if self.marks:
             lines.append("annotations:")
             lines += [f"- {json.dumps(m, ensure_ascii=False)}" for m in self.marks]
+        if self.regions:
+            lines.append("regions:")
+            for called, r in self.regions.items():
+                said = {"at": f"{r['chrom']}:{r['start']}-{r['end']}", **({"label": r["label"]} if r["label"] else {})}
+                lines.append(f"  {json.dumps(called)}: {json.dumps(said, ensure_ascii=False)}")
         if self.figures:
             # in the file a track is named by its label: that is what whoever opens the file knows it by
             labels = {t["id"]: t["label"] for t in self.tracks}

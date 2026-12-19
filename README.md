@@ -26,7 +26,8 @@ view.add_track("Accessibility", values, groups=["Reference", "GATA swap"], start
                changes=["", "17942483-17942484 TC>CT"], draw="rows", full_at=8)
 view.add_track("Measured", store="lsec.zarr.zip", compare="CTL")   # a store that exists
 view.add_boxes("Peaks", [("chr6", 17991550, 17991970, "intron peak")])   # stretches, as boxes
-view.add_boxes("Links", [("chr6", 17991760, 18030584, "acts on Wnt2")], draw="arcs")   # or "points"
+view.add_boxes("Links", [("chr6", 17991760, 18030584, "Wnt2 −86 %", -0.86)], draw="links")   # or "points"
+view.region("E1", "chr6", 17991550, 17991969, "Wnt2 intron region")   # named once, drawn everywhere
 view.mark("chr6", 17991550, 17991970, "intron stretch")
 view.remove("Measured")
 
@@ -61,14 +62,22 @@ tracks:
   - boxes: [{chrom: chr6, start: 17991760, end: 18030584, label: acts on Wnt2}]
     label: Links
     draw: arcs                               # a bow from start to end; points: a pin
+regions:                                     # named once; every figure draws them with their names
+  E1: {at: "chr6:17991550-17991969", label: Wnt2 intron region}
+  E2: "chr6:17942437-17942777"
 figures:
   regions:
     context: "chr6:17939085-18034885"
-    views: ["chr6:17991186-17992335"]
+    views: [E1, E2]                          # a region by its name (shown with room around it), or positions
     dna: ["chr6:17991751-17991803"]
     motifs: [Erg]                            # their sites as a row, and as logos on the bases
     effect: true
 ```
+
+A view that shows a named region is headed with its name, so the same name stands in every
+figure and a text can refer to it. `draw: links` (first called `arcs`) draws each stretch as a
+line from its start to its end on a level of its own, its words on it; the score says how much
+(the line's thickness) and, below zero, that it is less (blue; above zero more, red).
 
 `patinir.picture.svg(Project.from_view("x.chromatin.yaml", genome), "Wnt2", figure="regions")` draws it.
 

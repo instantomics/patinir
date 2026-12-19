@@ -43,12 +43,37 @@ def _stretch(value, tss: int, strand: int) -> tuple[float, float]:
     return float(min(a, b)), float(max(a, b))
 
 
+def _placed(project: Project, value, tss: int, strand: int, kind: str) -> tuple[float, float]:
+    """A stretch as it may be said: (from, to), the genome's own positions, or the name of a region
+    the project has. A region named as a view is shown with room around it (it takes the middle
+    third); as bases it is itself, or its middle when it is long."""
+    if isinstance(value, str) and value.strip() in project.regions:
+        r = project.regions[value.strip()]
+        a, b = _stretch(f"{r['chrom']}:{r['start']}-{r['end']}", tss, strand)
+        if kind == "view":
+            room = max(b - a, (600 - (b - a)) / 2)
+            return a - room, b + room
+        if kind == "dna" and b - a > 400:
+            return (a + b) / 2 - 40, (a + b) / 2 + 40
+        return a, b
+    if isinstance(value, str) and re.fullmatch(r"\s*-?[\d.]+\s*,\s*-?[\d.]+\s*", value):
+        a, b = (float(x) for x in value.split(","))
+        return min(a, b), max(a, b)
+    if isinstance(value, str) and not re.search(r"\d\s*[-–]\s*[\d,]", value):
+        raise ValueError(f"no region {value.strip()!r} in this view (it names: {', '.join(project.regions) or 'none'})")
+    return _stretch(value, tss, strand)
+
+
+def _listed(value) -> list | None:
+    """One stretch or several, as a list (None stays None)."""
+    if value is None:
+        return None
+    one = isinstance(value, str) or (len(value) == 2 and all(isinstance(x, (int, float)) for x in value))
+    return [value] if one else list(value)
+
+
 def figure_how(project: Project, gene: str, said: dict) -> dict:
     """A figure as a view's file says it (``Project.figures``), as ``draw`` takes it."""
-    from .places import locus as locus_of
-
-    where = locus_of(project, gene)
-    tss, strand = int(where["tss"]), int(where["strand"])
 
     def track(ref) -> str:
         for t in project.tracks:
@@ -58,9 +83,9 @@ def figure_how(project: Project, gene: str, said: dict) -> dict:
             return project.tracks[int(ref) - 1].id
         raise ValueError(f"no track {ref!r} in this view (a track's label, id or place: 1 is the first)")
 
-    def stretches(value) -> list[tuple[float, float]]:
-        one = isinstance(value, str) or (len(value) == 2 and all(isinstance(x, (int, float)) for x in value))
-        return [_stretch(v, tss, strand) for v in ([value] if one else value)]
+    def stretches(value) -> list:
+        # as they were said (positions, or a region's name): ``model`` counts them from the gene's start
+        return _listed(value) or []
 
     unknown = set(said) - {"gene", "context", "views", "view", "dna", "overview", "show", "logos", "effect", "motifs"}
     if unknown:
@@ -155,9 +180,10 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     where = locus_of(project, gene)
     tss, strand, chrom = int(where["tss"]), int(where["strand"]), where["chrom"]
     window = (float(min(where["window"])), float(max(where["window"])))
-    if view is not None and (isinstance(view, str) or any(isinstance(v, str) for v in view)):
-        # the genome's own positions (chr6:17991186-17992335): counted from the gene's start here
-        view = [_stretch(v, tss, strand) if isinstance(v, str) else v for v in ([view] if isinstance(view, str) else view)]
+    # stretches as they were said (the genome's own positions, a region's name): counted from the gene's start here
+    view, context, dna = (
+        None if said is None else [_placed(project, v, tss, strand, kind) for v in _listed(said)]
+        for said, kind in ((view, "view"), (context, "context"), (dna, "dna")))
     joined = bool(open) and view is None
     if joined:
         spans, wide, pad = open_stretches(project, gene)[:120], [window], 0.0
@@ -223,9 +249,17 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
             for bx in found:
                 a, b = sorted((rel(bx["start"]), rel(bx["end"])))
                 a1, b1 = sorted((rel(bx["start"]), rel(bx["end"] - 1)))  # its first and its last base
-                items.append({"a": a, "b": b, "a1": a1, "b1": b1, "label": bx["label"],
-                              "shade": 1.0 if bx["score"] is None or high <= low else (bx["score"] - low) / (high - low)})
-            about.update(kind="boxes", draw=t.draw if t.draw in ("arcs", "points") else "boxes",
+                item = {"a": a, "b": b, "a1": a1, "b1": b1, "label": bx["label"],
+                        "shade": 1.0 if bx["score"] is None or high <= low else (bx["score"] - low) / (high - low)}
+                if t.draw in ("arcs", "links") and bx["score"] is not None:
+                    # a link says how much (its line is as thick as that, against the largest of the
+                    # track) and, when the track has scores below zero, which way: less or more
+                    most = max(abs(s) for s in scores) or 1.0
+                    item["shade"] = abs(bx["score"]) / most
+                    item["way"] = (-1 if bx["score"] < 0 else 1) if low < 0 else 0
+                items.append(item)
+            # links were first drawn as bows and called arcs: a file that says arcs means links
+            about.update(kind="boxes", draw="arcs" if t.draw in ("arcs", "links") else t.draw if t.draw == "points" else "boxes",
                          items=sorted(items, key=lambda it: it["a"]))
         else:
             continue
@@ -368,7 +402,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         changed = changed[:12]
         for t in project.tracks:
             # boxes drawn as boxes lie on the bases; a bow or a pin says something of a wider place
-            if t.boxes is None or t.draw in ("arcs", "points") or not (show is None or t.id in show):
+            if t.boxes is None or t.draw in ("arcs", "links", "points") or not (show is None or t.id in show):
                 continue
             found_pieces = []
             for q in pieces:
@@ -384,6 +418,10 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     return {"gene": where["gene"]["name"], "chrom": chrom, "tss": tss, "strand": strand, "genome": project.genome.name,
             "window": list(window), "context": [ca, cb], "opens": opens, "joined": joined, "sites": site_rows,
             "counts": counts, "starts": starts,
+            # the named regions of this chromosome: drawn with their names in every drawing
+            "regions": [{"name": name, "label": r["label"], **dict(zip("ab", sorted((rel(r["start"] - 1), rel(r["end"]))), strict=True))}
+                        for name, r in project.regions.items()
+                        if str(r["chrom"]).removeprefix("chr") == str(chrom).removeprefix("chr")],
             "panels": [list(s) for s in spans], "overview": rows, "tracks": tracks, "genes": genes, "marks": marks,
             "pieces": pieces, "changed": changed, "on_pieces": on_pieces, "logos": logo_rows, "effect": bool(effect),
             "sequence": project.genome.sequence is not None}

@@ -44,7 +44,11 @@ export interface Stretch {
   m: number; changeAt: Float32Array | null; change: Float32Array | null;
   groups: number; top: Float32Array; mean: Float32Array; meanChange: Float32Array | null;
 }
-export interface Box { a: number; b: number; a1: number; b1: number; label: string; shade: number }
+export interface Box {
+  a: number; b: number; a1: number; b1: number; label: string; shade: number;
+  /** a link: which way the change it stands for goes (-1 less, 1 more, 0 not said) */
+  way?: number;
+}
 export interface Track {
   id: string; label: string; shown: boolean; kind: "values" | "boxes"; draw: string;
   groups?: Group[]; axis?: { label: string; low: string; high: string } | null; unit?: string;
@@ -76,6 +80,8 @@ export interface Model {
   counts: ({ from: number; to: number; title: string; values: number[] } | null)[];
   /** where a track's model put the gene's start, when not where the genome's genes put it */
   starts?: { at: number; label: string }[];
+  /** the named regions (an enhancer, a promoter): drawn with their names in every drawing */
+  regions?: { name: string; label: string; a: number; b: number }[];
 }
 export interface Placed { left: number; right: number; from: number; to: number; top: number; bottom: number }
 export interface Layout {
@@ -355,7 +361,9 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
 
   /** A track's boxes over a panel and how high their row is: each box in the first of four lanes with
    *  room for it and its words; as arcs a bow from each stretch's start to its end; as points a pin. */
-  type Put = { x0: number; x1: number; lane: number; label: string; shade: number; onLeft: boolean; tw: number };
+  type Put = { x0: number; x1: number; lane: number; label: string; shade: number; onLeft: boolean; tw: number; way?: number };
+  /** how far a link's level is above the one under it: its line and its words on it */
+  const LINK = 16;
   const placeBoxes = (t: Track, p: P): { placed: Put[]; h: number } => {
     const placed: Put[] = [];
     const edge = p.x0 + p.cols;
@@ -363,25 +371,24 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     if (t.draw === "arcs" || t.draw === "points") {
       for (const it of items) {
         const tw = it.label ? pen.width(it.label, f_words) : 0;
-        if (t.draw === "arcs" && it.b1 >= p.a && it.a1 <= p.b) placed.push({ x0: xp(p, it.a1), x1: xp(p, it.b1), lane: 0, label: it.label, shade: it.shade, onLeft: false, tw });
+        if (t.draw === "arcs" && it.b1 >= p.a && it.a1 <= p.b) placed.push({ x0: xp(p, it.a1), x1: xp(p, it.b1), lane: 0, label: it.label, shade: it.shade, onLeft: false, tw, way: it.way });
         else if (t.draw === "points" && (it.a1 + it.b1) / 2 >= p.a && (it.a1 + it.b1) / 2 <= p.b) {
           const x = xp(p, (it.a1 + it.b1) / 2);
           placed.push({ x0: x, x1: x, lane: 0, label: it.label, shade: it.shade, onLeft: tw > 0 && x + 6 + tw > edge, tw });
         }
       }
       if (t.draw !== "arcs") return { placed, h: 34 };
-      // each bow's words over its top, on the first line with room: the lines above the bows
-      const lines: number[] = [];
-      for (const q of [...placed].sort((u, w) => u.x0 + u.x1 - (w.x0 + w.x1))) {
-        const mid = (q.x0 + q.x1) / 2;
-        if (!q.tw || mid < p.x0 || mid > edge) continue;
-        const lx = Math.min(edge - q.tw, Math.max(p.x0, mid - q.tw / 2));
-        let line = lines.findIndex((end) => end + 8 <= lx);
-        if (line < 0) line = lines.length;
-        lines[line] = lx + q.tw;
-        q.lane = line;
+      // links: each a line on a level of its own, so no two lie over each other. The shortest
+      // first, each on the lowest level free along its length: one inside another lies under it,
+      // and its ends never cross the other's line.
+      const levels: [number, number][][] = [];
+      for (const q of [...placed].sort((u, w) => u.x1 - u.x0 - (w.x1 - w.x0))) {
+        let level = levels.findIndex((taken) => taken.every(([a, b]) => q.x1 + 6 < a || q.x0 - 6 > b));
+        if (level < 0) level = levels.length;
+        (levels[level] ??= []).push([q.x0, q.x1]);
+        q.lane = level;
       }
-      return { placed, h: Math.max(1, Math.min(4, lines.length)) * 11 + 23 };
+      return { placed, h: Math.max(1, Math.min(8, levels.length)) * LINK + 10 };
     }
     const ends: number[] = [];
     for (const it of items) {
@@ -439,6 +446,19 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   }
   const geneY = height;
   height += Math.max(1, lanes.length) * 17 + 10;
+  // the named regions: over the stretch above each is said with its name and what it is; in the
+  // views it has its name
+  const regs = m.regions ?? [];
+  const regionTrack = (whole: boolean): Track => ({
+    id: "regions", label: "Regions", shown: true, kind: "boxes", draw: "boxes",
+    items: [...regs].sort((u, w) => u.a - w.a).map((r) => ({ a: r.a, b: r.b, a1: r.a, b1: r.b, shade: 1, label: whole && r.label ? `${r.name} · ${r.label}` : r.name })),
+  });
+  let regionsOver: { y: number; h: number; placed: Put[] } | null = null;
+  if (m.opens && regs.length) {
+    const { placed, h } = placeBoxes(regionTrack(true), C);
+    regionsOver = { y: height, h, placed };
+    height += h + 6;
+  }
 
   // the overview: tracks over the context, a quiet row each
   type Over = { t: Track; y: number; h: number; boxes?: Put[]; more: Track[] };
@@ -460,6 +480,10 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     }
   const fanY = height;
   if (m.opens) height += 34 + 26;  // the fans from the context down to the views, and the views' own rulers
+  // a view that shows a named region is headed with its name: the same name in every figure
+  const heads = P.map((p) => regs.filter((r) => Math.min(r.b, p.b) - Math.max(r.a, p.a) >= 0.6 * (r.b - r.a)));
+  const headed = m.opens && !m.joined && heads.some((h) => h.length > 0);
+  if (headed) height += 16;
 
   type Plan = { t: Track; y: number; first: number; strips: number[]; sh: number; stacked: boolean };
   const plan: Plan[] = [];
@@ -492,6 +516,12 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       height += TH + 5 + item.strips.length * (item.sh + (n > 40 ? 0 : 1)) + 8;
     } else height += n * (TH + 7);
     plan.push(item);
+  }
+  let regionsIn: { y: number; h: number; placed: Put[][] } | null = null;
+  if (regs.length && P.some((p) => regs.some((r) => r.b >= p.a && r.a <= p.b))) {
+    const per = P.map((p) => placeBoxes(regionTrack(false), p));
+    regionsIn = { y: height, h: Math.max(...per.map((x) => x.h)), placed: per.map((x) => x.placed) };
+    height += regionsIn.h + 6;
   }
   const boxPlan = m.tracks.filter((t) => t.kind === "boxes" && t.shown).map((t) => {
     const per = P.map((p) => placeBoxes(t, p));
@@ -658,12 +688,34 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
           for (const q of placed) {
             const ink = css(pal.ink, 0.4 + 0.5 * q.shade);
             if (kind === "arcs") {
-              const rise = Math.min(17, Math.max(7, (q.x1 - q.x0) * 0.3));
-              pen.bow((q.x0 + q.x1) / 2, base, Math.max(1, (q.x1 - q.x0) / 2), rise, ink, 1.4);
-              for (const foot of [q.x0, q.x1]) pen.dot(foot, base, 2, ink);
-              const mid = (q.x0 + q.x1) / 2;
-              if (q.label && mid >= p.x0 && mid <= p.x0 + p.cols && q.lane < 4)
-                T(Math.min(p.x0 + p.cols - q.tw, Math.max(p.x0, mid - q.tw / 2)), y + q.lane * 11, q.label, f_words, INK2);
+              if (q.lane >= 8) continue;
+              // a link: up from one place, along its level, down to the other, the corners rounded;
+              // as thick as the change it stands for is large, blue for less and red for more
+              const level = base - 9 - q.lane * LINK;
+              const r = Math.max(0, Math.min(5, (q.x1 - q.x0) / 2, base - level));
+              const colour = q.way ? css(q.way < 0 ? pal.lo : pal.hi, 0.6 + 0.4 * q.shade) : ink;
+              const thick = 1 + 2.2 * q.shade;
+              const path: [number, number][] = [[q.x0, base]];
+              for (let i = 0; i <= 5; i++) {
+                const u = (Math.PI / 2) * (i / 5);
+                path.push([q.x0 + r - r * Math.cos(u), level + r - r * Math.sin(u)]);
+              }
+              for (let i = 0; i <= 5; i++) {
+                const u = (Math.PI / 2) * (i / 5);
+                path.push([q.x1 - r + r * Math.sin(u), level + r - r * Math.cos(u)]);
+              }
+              path.push([q.x1, base]);
+              pen.line(path, colour, thick);
+              for (const foot of [q.x0, q.x1]) pen.dot(foot, base, 2.2, colour);
+              // its words on the line, over the part of it that is in view
+              const from = Math.max(p.x0, q.x0 + r);
+              const to = Math.min(p.x0 + p.cols, q.x1 - r);
+              let words = q.label;
+              while (words.length > 1 && pen.width(words, f_words) > to - from - 6) words = `${words.slice(0, -2).trimEnd()}…`;
+              if (words.length > 1 && to - from > 24) {
+                const tw = pen.width(words, f_words);
+                T((from + to) / 2 - tw / 2, level - 12.5 - thick / 2, words, f_words, INK2);
+              }
             } else {
               const top = base - (0.35 + 0.65 * q.shade) * (h - 12);
               pen.line([[q.x0, base], [q.x0, top]], ink, 1.2);
@@ -704,6 +756,11 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     return { val: (i) => d.open[i * d.groups + gi], name: groups[gi].label };
   };
 
+  if (regionsOver) {
+    boxesRow(regionsOver.y, regionsOver.h, [[C, regionsOver.placed]], "boxes");
+    labels(regionsOver.y, [["Regions", f_over, INK2]], regionsOver.y + regionsOver.h - 13);
+    overRows.push({ track: "regions", what: "overview", top: regionsOver.y, bottom: regionsOver.y + regionsOver.h });
+  }
   // the overview's rows: what each track is compared with, over the whole context
   for (const item of over) {
     const { t, y, h } = item;
@@ -761,7 +818,21 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   let contextBox: Placed | null = null;
   if (m.opens) {
     // where each view lies in its surroundings, opening out into its tracks below
-    const vy = fanY + 34 + 20;
+    const vy = fanY + 34 + 20 + (headed ? 16 : 0);
+    if (headed)
+      P.forEach((p, k) => {
+        // its regions' names, in bold, and what the first of them is, as far as there is room
+        if (!heads[k].length) return;
+        const f_head: Font = { px: 11, bold: true };
+        const names = heads[k].map((r) => r.name).join(", ");
+        let what = heads[k].length === 1 ? heads[k][0].label : "";
+        while (what.length > 1 && pen.width(names, f_head) + 6 + pen.width(what, f_small) > p.cols) what = `${what.slice(0, -2).trimEnd()}…`;
+        if (what.length <= 1) what = "";
+        const wide = pen.width(names, f_head) + (what ? 6 + pen.width(what, f_small) : 0);
+        const x = p.x0 + Math.max(0, (p.cols - wide) / 2);
+        T(x, fanY + 36, names, f_head, INK);
+        if (what) T(x + pen.width(names, f_head) + 6, fanY + 36.5, what, f_small, INK2);
+      });
     for (const p of P) {
       const xa = Math.max(G, Math.min(W - 1, cx(p.a)));
       const xb = Math.max(Math.min(W - 1, Math.max(G, cx(p.b))), xa + 2);
@@ -914,6 +985,11 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     });
   }
 
+  if (regionsIn) {
+    boxesRow(regionsIn.y, regionsIn.h, P.map((p, k) => [p, regionsIn!.placed[k]]), "boxes");
+    labels(regionsIn.y, [["Regions", f_label, INK]], regionsIn.y + regionsIn.h - 13);
+    rows.push({ track: "regions", what: "regions", top: regionsIn.y, bottom: regionsIn.y + regionsIn.h });
+  }
   for (const item of boxPlan) {
     boxesRow(item.y, item.h, P.map((p, k) => [p, item.placed[k]]), item.t.draw);
     labels(item.y, [[item.t.label, f_label, INK]], item.y + item.h - 13);
