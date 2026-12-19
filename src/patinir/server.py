@@ -204,21 +204,6 @@ def _said(project: Project, *, view: str = "", context: str = "", dna: str = "",
         "open": open}
 
 
-def draw_figure(project: Project, gene: str, *, width: int = 1000, density: int = 2, **said) -> dict:
-    """A place as the picture draws it, with where things are in it (``picture.draw``)."""
-    try:
-        from .picture import draw as draw_picture
-    except ImportError:
-        raise HTTPException(501, "a figure needs Pillow: pip install 'patinir[picture]'") from None
-    try:
-        how = {k: v for k, v in _said(project, **said).items() if k not in ("motifs", "open")}
-        png, layout = draw_picture(project, gene, **how, width=max(480, min(1600, width)),
-                                   scale=2 if density >= 2 else 1, fast=True)
-    except ValueError as e:
-        raise HTTPException(422, str(e)) from None
-    return {"png": base64.b64encode(png).decode(), "layout": layout}
-
-
 def figure_model(project: Project, gene: str, *, bins: int = 1000, pad: float = 0.5, **said) -> dict:
     """What the page draws a place from (``model.model``): asked again when the place changes."""
     from .model import model
@@ -227,25 +212,6 @@ def figure_model(project: Project, gene: str, *, bins: int = 1000, pad: float = 
         return model(project, gene, **_said(project, **said), bins=max(200, min(6000, bins)), pad=max(0.0, min(2.0, pad)))
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-
-
-def values_at(project: Project, gene: str, at: float) -> list[dict]:
-    """What each track holds at a place (``at``: bases from the gene's start, in its direction):
-    its groups' values at the model's position nearest to it, for whoever points at a picture."""
-    where = locus(project, gene)
-    place = round(int(where["tss"]) + int(where["strand"]) * at)
-    out = []
-    for t in project.tracks:
-        if t.store is None:
-            continue
-        reach = max(3 * int(t.store.step), 30)
-        positions, values = t.store.exact(where["chrom"], max(0, place - reach), place + reach + 1)
-        if not len(positions):
-            continue
-        nearest = int(np.argmin(np.abs(positions.astype(np.int64) - place)))
-        out.append({"track": t.id, "position": int(positions[nearest]),
-                    "values": [round(float(v), 4) for v in values[nearest]]})
-    return out
 
 
 def window(project: Project, track: str, gene: str) -> dict:
@@ -380,15 +346,6 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
     def get_project(project: Project = ProjectDep) -> dict:
         return describe(project)
 
-    @router.get("/api/picture")
-    def get_picture(gene: str, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
-                    effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
-                    width: int = 1000, density: int = 2, figure: str = "", project: Project = ProjectDep) -> dict:
-        # ``figure``: a figure the view keeps under that name; what is given beside it is taken instead
-        return draw_figure(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
-                           effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, width=width, density=density,
-                           named=figure)
-
     @router.get("/api/model")
     def get_model(gene: str, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
                   effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
@@ -397,10 +354,6 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
         return figure_model(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
                             effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, named=figure, bins=bins, pad=pad,
                             motifs=motifs, open=open)
-
-    @router.get("/api/at")
-    def get_at(gene: str, at: float, project: Project = ProjectDep) -> list[dict]:
-        return values_at(project, gene, at)
 
     @router.get("/api/search")
     def get_search(q: str = Query(""), project: Project = ProjectDep) -> list[dict]:

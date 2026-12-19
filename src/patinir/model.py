@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import math
+import re
 from typing import Any
 
 import numpy as np
@@ -18,6 +19,68 @@ import numpy as np
 from .project import Project
 
 COMPLEMENT = str.maketrans("ACGT", "TGCA")
+
+
+def _spans(value) -> list[tuple[float, float]]:
+    """One (from, to) or several of them, as a list in the order they lie."""
+    if value is None:
+        return []
+    if len(value) == 2 and all(isinstance(x, (int, float)) for x in value):
+        value = [value]
+    return sorted((float(min(x)), float(max(x))) for x in value)
+
+
+def _stretch(value, tss: int, strand: int) -> tuple[float, float]:
+    """A stretch as a figure says it: (from, to) in bases from the gene's start, or the genome's own
+    positions ``chr6:17,991,186-17,992,335`` (one-based, both ends in)."""
+    if isinstance(value, str):
+        found = re.fullmatch(r"\s*(?:[\w.]+:)?\s*([\d,]+)\s*[-–]\s*([\d,]+)\s*", value)
+        if found is None:
+            raise ValueError(f"{value!r} is not a stretch: [from, to] from the gene's start, or chr6:17991186-17992335")
+        first, last = sorted(int(x.replace(",", "")) for x in found.groups())
+        return (first - 1 - tss, last - tss) if strand == 1 else (tss - last + 1, tss - first + 2)
+    a, b = value
+    return float(min(a, b)), float(max(a, b))
+
+
+def figure_how(project: Project, gene: str, said: dict) -> dict:
+    """A figure as a view's file says it (``Project.figures``), as ``draw`` takes it."""
+    from .server import locus as locus_of
+
+    where = locus_of(project, gene)
+    tss, strand = int(where["tss"]), int(where["strand"])
+
+    def track(ref) -> str:
+        for t in project.tracks:
+            if ref == t.id or str(ref).strip().lower() == t.label.lower():
+                return t.id
+        if str(ref).isdigit() and 1 <= int(ref) <= len(project.tracks):
+            return project.tracks[int(ref) - 1].id
+        raise ValueError(f"no track {ref!r} in this view (a track's label, id or place: 1 is the first)")
+
+    def stretches(value) -> list[tuple[float, float]]:
+        one = isinstance(value, str) or (len(value) == 2 and all(isinstance(x, (int, float)) for x in value))
+        return [_stretch(v, tss, strand) for v in ([value] if one else value)]
+
+    unknown = set(said) - {"gene", "context", "views", "view", "dna", "overview", "show", "logos", "effect"}
+    if unknown:
+        raise ValueError(f"a figure does not take {', '.join(sorted(unknown))}")
+    how: dict[str, Any] = {"effect": bool(said.get("effect"))}
+    if said.get("views") or said.get("view"):
+        how["view"] = stretches(said.get("views") or said["view"])
+    if said.get("context"):
+        how["context"] = stretches(said["context"])[0]
+    if said.get("dna"):
+        how["dna"] = stretches(said["dna"])
+    if said.get("overview"):
+        over = said["overview"]
+        how["overview"] = True if over in (True, "all") else [
+            [track(x) for x in row] if isinstance(row, (list, tuple)) else track(row) for row in over]
+    if said.get("show"):
+        how["show"] = [track(x) for x in said["show"]]
+    if said.get("logos"):
+        how["logos"] = [str(x) for x in said["logos"]]
+    return how
 
 
 def _b64(values: np.ndarray) -> str:
@@ -70,7 +133,6 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     ``pad``: how much of each stretch's width is read beyond its ends, so a move shows at once.
     ``motifs`` (names or ids): their sites as a row each over the views, and as logos on the bases.
     ``open``: the views are the gene's open stretches, laid end to end (``joined``), each read whole."""
-    from .picture import _spans, _stretch, figure_how
     from .server import _per_base
     from .server import locus as locus_of
     from .server import sites as sites_of

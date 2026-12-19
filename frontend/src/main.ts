@@ -1,6 +1,7 @@
 // The page: one viewer (viewer.ts) on the project the server holds, at the place its address says.
 import "./style.css";
 import { get, type ProjectInfo } from "./api";
+import { letters } from "./pens";
 import { viewer } from "./viewer";
 
 /** What the address asks for: after `?` (a host's own settings) and after `#` (the place). */
@@ -25,6 +26,7 @@ async function start(): Promise<void> {
     return;
   }
   document.title = `${project.title} · patinir`;
+  await letters();
   viewer(want, project);
 }
 void start();

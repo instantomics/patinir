@@ -120,14 +120,9 @@ def test_a_model_is_opened_in_the_viewer(tmp_path):
     assert stretch["level"] == 0 and stretch["groups"] == 2
     assert client.get("/api/tracks/model/changes", params={"group": "b", "reference": "a"}).status_code == 200
     assert client.get("/api/locus", params={"gene": "nothing"}).status_code == 404
-    # the place as a figure, for the page opened as one: the picture and where its parts are
-    drawn = client.get("/api/picture", params={"gene": "Abc1", "view": "-400,-100;100,400", "show": "1"}).json()
-    assert [p["from"] for p in drawn["layout"]["panels"]] == [-400, 100] and drawn["png"][:6] == "iVBORw"
     # what the page draws the place from, itself: the stretches, each track's values over each
     made = client.get("/api/model", params={"gene": "Abc1", "view": "-400,-100;100,400", "pad": 0}).json()
     assert made["panels"] == [[-400, -100], [100, 400]] and len(made["tracks"][0]["panels"]) == 2
-    pointed = client.get("/api/at", params={"gene": "Abc1", "at": 120}).json()  # what a row holds where one points
-    assert pointed[0]["track"] == "model" and len(pointed[0]["values"]) == 2
     # a value a base (an importance) of a short piece, for the DNA a piece opens out into
     from patinir import PerBase
     project.per_base.append(PerBase("How much a base counts", "chr1", 900, np.arange(400, dtype=np.float32).reshape(200, 2), ["one", "two"]))

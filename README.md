@@ -39,15 +39,18 @@ The page's address keeps the place (`#gene=Wnt2&view=30000,95000`); `stretches=3
 opens it on those stretches side by side, as a picture's several views, and `dna=38780,38835`
 with that piece opened into its bases.
 
-**The page as a figure**: `#figure=1&gene=Wnt2&context=…&view=…;…&dna=…` (what `picture` takes,
-tracks by their id or their place) shows the picture of the place itself, drawn again by the
-server at every move: each part (the stretch above, each view, each piece of bases) is zoomed
-with its − and +, with Ctrl and the wheel or a pinch, and moved by dragging; the plain wheel
-scrolls the page. A click in a view opens its bases there; pointing at a row says what it
-holds at that place and the change from what it is compared with. `figure=<name>` opens a figure the
-view keeps under that name. So a
-picture in a text and the page it opens are the same thing. *All of the viewer* goes to the
-page with all its controls, on the same stretches.
+**One drawing.** The page and the pictures are drawn by the same code (`frontend/src/draw.ts`):
+in the browser on a canvas, and for a picture by Python handing the same data (`patinir.model`) to
+the same code, run in a small JavaScript engine, which answers SVG (`picture.svg`); the PNG is
+that SVG with the fonts this package carries. So a picture in a text and the page it opens
+cannot differ. `pip install "patinir[picture]"` brings the engine and the SVG renderer.
+
+In the page each part (the stretch above, each view, each piece of bases) is zoomed with its −
+and +, with Ctrl and the wheel or a pinch, and moved by dragging; the plain wheel scrolls the
+page. A click in a view opens its bases there; pointing at a row says what it holds at that
+place and the change from what it is compared with. Its address keeps the place:
+`#gene=Wnt2&figure=<name>` opens a figure the view keeps under that name, `mode=open` the gene's
+open stretches side by side, `motifs=Erg,GATA4` those motifs' sites.
 `View.around(store, "Wnt2")` takes the gene's place from a store that has it; `view.layout()`
 says where the rows are in the picture, in pixels, for whoever draws on it.
 

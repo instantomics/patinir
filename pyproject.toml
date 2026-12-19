@@ -44,7 +44,8 @@ view = [
 ]
 # a place as a picture (patinir.picture)
 picture = [
-    "pillow",
+    "mini-racer>=0.12",
+    "resvg-py>=0.5",
 ]
 # reading a model's rates (rates.parquet)
 rates = [
@@ -62,6 +63,7 @@ dev = [
 
 [tool.setuptools.package-data]
 "patinir.web" = ["*.html", "assets/*"]
+"patinir" = ["draw.js", "fonts/*"]
 
 [tool.setuptools_scm]
 fallback_version = "0.0.1.dev0"

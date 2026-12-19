@@ -1,8 +1,29 @@
 // The pens the one drawing (draw.ts) draws with: on a canvas, in the page.
 import type { Font, Pen } from "./draw";
 
-const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
-const fontOf = (f: Font) => `${f.italic ? "italic " : ""}${f.bold ? 600 : 400} ${f.px}px ${SANS}`;
+import regular from "../../src/patinir/fonts/DejaVuSans.ttf?url";
+import bold from "../../src/patinir/fonts/DejaVuSans-Bold.ttf?url";
+import italic from "../../src/patinir/fonts/DejaVuSans-Oblique.ttf?url";
+import boldItalic from "../../src/patinir/fonts/DejaVuSans-BoldOblique.ttf?url";
+
+// the drawing's own letters, the same ones the picture for a text is drawn with
+const SANS = '"Patinir Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const fontOf = (f: Font) => `${f.italic ? "italic " : ""}${f.bold ? 700 : 400} ${f.px}px ${SANS}`;
+
+/** Have the drawing's letters here before the first drawing (a page that cannot read them draws with its own). */
+export async function letters(): Promise<void> {
+  const faces = [
+    new FontFace("Patinir Sans", `url(${regular})`, { weight: "400", style: "normal" }),
+    new FontFace("Patinir Sans", `url(${bold})`, { weight: "700", style: "normal" }),
+    new FontFace("Patinir Sans", `url(${italic})`, { weight: "400", style: "italic" }),
+    new FontFace("Patinir Sans", `url(${boldItalic})`, { weight: "700", style: "italic" }),
+  ];
+  try {
+    for (const face of await Promise.all(faces.map((f) => f.load()))) document.fonts.add(face);
+  } catch {
+    /* the page's own letters */
+  }
+}
 
 /** A pen on a canvas. The context is already scaled to the screen's pixels: the drawing's own units
  *  are the page's. */

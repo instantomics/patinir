@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build": "tsc --noEmit -p tsconfig.json && vite build && esbuild src/svg.ts --bundle --format=iife --global-name=patinir --target=es2020 --minify --log-level=warning --outfile=../src/patinir/draw.js",
     "dev": "vite"
   },
   "devDependencies": {
