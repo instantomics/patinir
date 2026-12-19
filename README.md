@@ -37,6 +37,17 @@ view.save("wnt2-variants", "out")               # out/wnt2-variants.chromatin.ya
 `View.around(store, "Wnt2")` takes the gene's place from a store that has it; `view.layout()`
 says where the rows are in the picture, in pixels, for whoever draws on it.
 
+A picture can open out in steps, each fanning into the next: the genes over a wider stretch
+(with some tracks as a quiet row each), several close views side by side, and a piece of each
+view as its bases, with the boxes on them and what each variant changes:
+
+```python
+view.picture("wnt2.png", context=(-4300, 91500), overview=["accessibility", "regions"],
+             view=[(38250, 39400), (87450, 88500)],      # two panels, same rows and scale
+             show=["accessibility", "motifs"],           # the tracks the panels show (all when left out)
+             dna=[(38780, 38835), (88030, 88125)])       # a piece of each panel, to the base
+```
+
 ## What it shows
 
 - **The change**, a row a group: where it is more open (red) or less open (blue) than the group

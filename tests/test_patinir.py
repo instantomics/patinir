@@ -151,6 +151,10 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and (tmp_path / "abc1.png").stat().st_size == len(png)
     rows = view.layout(view=(-800, 800))["rows"]
     assert [r.get("group") or r["what"] for r in rows] == ["reference", "gg-cc", "site-off", "boxes"]
+    # two close views side by side, opening out of the stretch that holds both
+    opened = view.layout(view=[(-700, -300), (300, 700)], overview=["accessibility"], show=["accessibility"])
+    assert [p["from"] for p in opened["panels"]] == [-700, 300] and opened["context"]["to"] == 700
+    assert [r.get("group") or r["what"] for r in opened["rows"]] == ["reference", "gg-cc", "site-off", "overview"]
 
     saved = view.save("Abc1 variants", tmp_path)
     assert saved.name == "abc1-variants.chromatin.yaml" and (tmp_path / "abc1-variants.accessibility.zarr.zip").is_file()
