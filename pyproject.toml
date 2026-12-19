@@ -38,6 +38,10 @@ chromatinhd = [
     "pandas",
     "numcodecs",
 ]
+# a place as a picture (patinir.picture)
+picture = [
+    "pillow",
+]
 # reading a model's rates (rates.parquet)
 rates = [
     "pyarrow",
@@ -63,3 +67,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 110
+
+[tool.ruff.lint.per-file-ignores]
+# its small drawing helpers are defined and called within one turn of the tracks' loop
+"src/patinir/picture.py" = ["B023"]
+
