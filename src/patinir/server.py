@@ -184,29 +184,43 @@ def _per_track(project: Project, text: str, number: bool = False) -> dict | None
     return out
 
 
-def draw_figure(project: Project, gene: str, *, view: str = "", context: str = "", dna: str = "", overview: str = "",
-           show: str = "", effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
-           width: int = 1000, density: int = 2, named: str = "") -> dict:
-    """A place as the picture draws it, with where things are in it: what the page shows when it
-    is opened as a figure, and asks again at every move (``picture.draw`` says what each may be;
-    tracks are named by their id or their place)."""
+def _said(project: Project, *, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
+          effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "", named: str = "") -> dict:
+    """What an address says of a figure (``view=a,b;c,d&context=…&overview=1+2,3&…``), as ``model`` and
+    ``picture.draw`` take it; tracks are named by their id or their place."""
+    views = _stretches("view", view)
+    wide = _stretches("context", context)
+    return {
+        "view": views[:6] or None, "context": wide[0] if wide else None, "dna": _stretches("dna", dna)[:6] or None,
+        "overview": _named(project, "overview", overview, together=True) if overview.strip() else None,
+        "show": (None if (found := _named(project, "show", show)) is True else found) if show.strip() else None,
+        "effect": effect, "logos": [m.strip() for m in logos.split(",") if m.strip()][:6] or None,
+        "ref": _per_track(project, ref), "draw": _per_track(project, draw), "full": _per_track(project, scale, number=True),
+        "figure": named or None}
+
+
+def draw_figure(project: Project, gene: str, *, width: int = 1000, density: int = 2, **said) -> dict:
+    """A place as the picture draws it, with where things are in it (``picture.draw``)."""
     try:
         from .picture import draw as draw_picture
     except ImportError:
         raise HTTPException(501, "a figure needs Pillow: pip install 'patinir[picture]'") from None
-    views = _stretches("view", view)
-    wide = _stretches("context", context)
     try:
-        png, layout = draw_picture(
-            project, gene, view=views[:6] or None, context=wide[0] if wide else None, dna=_stretches("dna", dna)[:6] or None,
-            overview=_named(project, "overview", overview, together=True) if overview.strip() else None,
-            show=(None if (found := _named(project, "show", show)) is True else found) if show.strip() else None,
-            effect=effect, logos=[m.strip() for m in logos.split(",") if m.strip()][:6] or None,
-            ref=_per_track(project, ref), draw=_per_track(project, draw), full=_per_track(project, scale, number=True),
-            width=max(480, min(1600, width)), scale=2 if density >= 2 else 1, fast=True, figure=named or None)
+        png, layout = draw_picture(project, gene, **_said(project, **said), width=max(480, min(1600, width)),
+                                   scale=2 if density >= 2 else 1, fast=True)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"png": base64.b64encode(png).decode(), "layout": layout}
+
+
+def figure_model(project: Project, gene: str, *, bins: int = 1000, pad: float = 0.5, **said) -> dict:
+    """What the page draws a place from (``model.model``): asked again when the place changes."""
+    from .model import model
+
+    try:
+        return model(project, gene, **_said(project, **said), bins=max(200, min(6000, bins)), pad=max(0.0, min(2.0, pad)))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
 
 
 def values_at(project: Project, gene: str, at: float) -> list[dict]:
@@ -368,6 +382,13 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
         return draw_figure(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
                            effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, width=width, density=density,
                            named=figure)
+
+    @router.get("/api/model")
+    def get_model(gene: str, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
+                  effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
+                  bins: int = 1000, pad: float = 0.5, figure: str = "", project: Project = ProjectDep) -> dict:
+        return figure_model(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
+                            effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, named=figure, bins=bins, pad=pad)
 
     @router.get("/api/at")
     def get_at(gene: str, at: float, project: Project = ProjectDep) -> list[dict]:
