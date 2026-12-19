@@ -24,17 +24,56 @@ def _b64(values: np.ndarray) -> str:
     return base64.b64encode(np.ascontiguousarray(values, dtype="<f4").tobytes()).decode()
 
 
+def open_stretches(project: Project, gene: str) -> list[tuple[float, float]]:
+    """The stretches of a gene's window where some group of some track is open, and the gene's
+    start: what *open stretches only* shows, side by side. A place is open when its most open group
+    reaches a fifth of the track's top there (0.6 at least); stretches nearer than 1 kb are one."""
+    from .server import locus as locus_of
+    from .store import sample_positions
+
+    where = locus_of(project, gene)
+    tss, strand = int(where["tss"]), int(where["strand"])
+    low, high = float(min(where["window"])), float(max(where["window"]))
+    runs: list[tuple[float, float]] = [(-1000.0, 1000.0)]
+    for t in project.tracks:
+        i = t.store.index(gene) if t.store is not None else None
+        if i is None:
+            continue
+        at = (sample_positions(t.store.region(i), t.store.window, t.store.step) - tss) * strand
+        most = t.store.values(i).max(axis=0)
+        order = np.argsort(at)
+        at, most = at[order], most[order]
+        on = most >= max(0.6, 0.2 * float(most.max(initial=0)))
+        edges = np.flatnonzero(np.diff(np.r_[False, on, False].astype(np.int8)))
+        runs += [(float(at[s]) - 400, float(at[e - 1]) + 400) for s, e in zip(edges[::2], edges[1::2], strict=True)]
+    out: list[list[float]] = []
+    for a, b in sorted(runs):
+        a, b = max(low, a), min(high, b)
+        if b <= a:
+            continue
+        if out and a - out[-1][1] < 1000:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
 def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None = None,
           draw: dict[str, str] | None = None, full: dict[str, float] | None = None, annotations: list[dict] | None = None,
           context=None, dna=None, overview=None, show: list[str] | None = None, effect: bool = False,
-          logos: list[str] | None = None, figure: str | dict | None = None, bins: int = 1000, pad: float = 0.0) -> dict:
+          logos: list[str] | None = None, figure: str | dict | None = None, bins: int = 1000, pad: float = 0.0,
+          motifs: list[str] | None = None, open: bool = False) -> dict:
     """A place of a project as the drawing code takes it. What may be said is what a figure may
     say (``picture.draw``): ``view`` (one stretch or several), ``context``, ``overview``, ``show``,
     ``dna``, ``logos``, ``effect``, or ``figure`` (one the project keeps by name); ``ref``, ``draw``
     and ``full`` per track id. ``bins``: how many columns the whole drawing has for its tracks;
-    ``pad``: how much of each stretch's width is read beyond its ends, so a move shows at once."""
-    from .picture import _spans, figure_how
+    ``pad``: how much of each stretch's width is read beyond its ends, so a move shows at once.
+    ``motifs`` (names or ids): their sites as a row each over the views, and as logos on the bases.
+    ``open``: the views are the gene's open stretches, laid end to end (``joined``), each read whole."""
+    from .picture import _spans, _stretch, figure_how
+    from .server import _per_base
     from .server import locus as locus_of
+    from .server import sites as sites_of
 
     if figure is not None:
         said = figure if isinstance(figure, dict) else project.figures.get(figure)
@@ -50,13 +89,22 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         effect = effect or own["effect"]
     where = locus_of(project, gene)
     tss, strand, chrom = int(where["tss"]), int(where["strand"]), where["chrom"]
-    spans = _spans(view)[:6] or [(float(min(where["window"])), float(max(where["window"])))]
-    wide = _spans(context)
+    window = (float(min(where["window"])), float(max(where["window"])))
+    if view is not None and (isinstance(view, str) or any(isinstance(v, str) for v in view)):
+        # the genome's own positions (chr6:17991186-17992335): counted from the gene's start here
+        view = [_stretch(v, tss, strand) if isinstance(v, str) else v for v in ([view] if isinstance(view, str) else view)]
+    joined = bool(open) and view is None
+    if joined:
+        spans, wide, pad = open_stretches(project, gene)[:120], [window], 0.0
+    else:
+        spans = _spans(view)[:6] or [window]
+        wide = _spans(context)
     opens = bool(wide) or len(spans) > 1
     ca = min([s[0] for s in spans] + [s[0] for s in wide])
     cb = max([s[1] for s in spans] + [s[1] for s in wide])
     rel = lambda position: (position - tss) * strand
     each = max(100, min(40000, bins // len(spans)))
+    chosen = [m for m in (project.genome.motif(name) for name in motifs or []) if m is not None][:12]
 
     def fetch(t, a: float, b: float, columns: int) -> dict:
         """What a track holds over a stretch, read a little beyond it."""
@@ -98,7 +146,9 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                 kind="values", groups=groups, axis=axis, draw=how, unit=t.store.unit,
                 compare=(ref or {}).get(t.id) or t.reference or groups[0]["id"],
                 full=float((full or {}).get(t.id) or t.full_at or 2), high=float(t.store.about.get("high") or 0),
-                panels=[fetch(t, a, b, each) for a, b in spans] if shown else [],
+                # open stretches are read whole (every value the model has), so zooming in never reads again
+                panels=[fetch(t, a, b, max(each, math.ceil((b - a) / t.store.step) + 2) if joined else each)
+                        for a, b in spans] if shown else [],
                 over=fetch(t, ca, cb, bins) if t.id in in_overview else None)
         elif t.boxes is not None:
             found = t.boxes.on(chrom)
@@ -133,6 +183,42 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         a, b = sorted((rel(int(m["start"])), rel(int(m["end"]))))
         marks.append({"a": a, "b": b, "label": str(m.get("label") or "")})
 
+    # the chosen motifs' sites over each view, a stronger match darker (not over a view too long to scan)
+    site_rows = []
+    if chosen and project.genome.sequence is not None:
+        found_all = []
+        for a, b in spans:
+            lo, hi = (tss + a, tss + b) if strand == 1 else (tss - b, tss - a)
+            lo, hi = max(0, math.floor(lo)), math.ceil(hi) + 1
+            found_all.append(sites_of(project, chrom, lo, hi, [m.id for m in chosen]) if hi - lo <= 300_000 else {})
+        for motif in chosen:
+            scores = [s for found in found_all for s in found.get(motif.id, {}).get("scores", [])]
+            low_s, high_s = (min(scores), max(scores)) if scores else (0.0, 0.0)
+            per_panel = []
+            for found in found_all:
+                got = found.get(motif.id) or {"starts": [], "scores": []}
+                per_panel.append([[*sorted((rel(s), rel(s + motif.width))),
+                                   round(1.0 if high_s <= low_s else (score - low_s) / (high_s - low_s), 3)]
+                                  for s, score in zip(got["starts"], got["scores"], strict=True)])
+            site_rows.append({"id": motif.id, "name": motif.name, "panels": per_panel})
+    # where the bases that count are (a table of values per base), over each view
+    counts = []
+    if project.per_base:
+        for a, b in spans:
+            lo, hi = (tss + a, tss + b) if strand == 1 else (tss - b, tss - a)
+            lo, hi = max(0, math.floor(lo)), math.ceil(hi) + 1
+            table = _per_base(project, chrom, lo, hi)
+            if table is None:
+                counts.append(None)
+                continue
+            values = np.abs(table.piece(lo, hi)[:, 0])
+            edges = np.linspace(0, len(values), min(each, max(1, len(values))) + 1).astype(int)
+            most = np.maximum.reduceat(values, np.minimum(edges[:-1], len(values) - 1)) if len(values) else np.zeros(1)
+            most = np.clip(most / table.strongest, 0, 1)
+            counts.append({"from": a, "to": b, "title": table.title,
+                           "values": np.round(most if strand == 1 else most[::-1], 3).tolist()})
+        counts = counts if any(c is not None for c in counts) else []
+
     # a piece of a view as its bases: the letters as the gene's strand reads them, what lies on them
     pieces: list[dict[str, Any]] = []
     if project.genome.sequence is not None:
@@ -147,15 +233,27 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
             letters = project.genome.sequence.sequence(chrom, lo, hi).upper()
             if strand == -1:
                 letters = letters[::-1].translate(COMPLEMENT)
-            pieces.append({"panel": panel, "from": d0, "to": d1, "letters": letters})
+            piece: dict[str, Any] = {"panel": panel, "from": d0, "to": d1, "letters": letters, "chrom": chrom,
+                                     "start": int(lo), "end": int(hi), "values": None}
+            table = _per_base(project, chrom, lo, hi)
+            if table is not None:  # how much each base counts: a row a track of the table
+                values = table.piece(lo, hi)
+                values = values if strand == 1 else values[::-1]
+                piece["values"] = {"title": table.title, "strongest": float(table.strongest),
+                                   "largest": float(np.abs(table.values).max()) or 1.0,
+                                   "tracks": [{"label": name, "values": np.round(values[:, k].astype(float), 5).tolist()}
+                                              for k, name in enumerate(table.names)]}
+            pieces.append(piece)
     changed, on_pieces, logo_rows = [], [], []
     if pieces:
         from .motifs import scan
 
-        for name in logos or []:
+        for name in [*(logos or []), *(m.id for m in chosen)]:
             motif = project.genome.motif(name)
             if motif is None:
                 raise ValueError(f"no motif {name!r} among this genome's motifs")
+            if any(row["id"] == motif.id for row in logo_rows):
+                continue
             sites = []
             for q in pieces:
                 codes = np.array(["ACGT".find(c) for c in q["letters"]], np.int64)
@@ -167,7 +265,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                         kept.append((int(at[j]), int(strands[j])))
                 sites.append(sorted(kept))
             if any(sites):
-                logo_rows.append({"name": motif.name, "sites": sites,
+                logo_rows.append({"id": motif.id, "name": motif.name, "sites": sites,
                                   "chances": np.round(np.asarray(motif.probabilities, float), 4).tolist()})
         seen = set()
         for t in project.tracks:
@@ -190,7 +288,8 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                     changed.append({"name": names.get(v["id"], v["id"]), "at": at_pieces})
         changed = changed[:12]
         for t in project.tracks:
-            if t.boxes is None or not (show is None or t.id in show):
+            # boxes drawn as boxes lie on the bases; a bow or a pin says something of a wider place
+            if t.boxes is None or t.draw in ("arcs", "points") or not (show is None or t.id in show):
                 continue
             found_pieces = []
             for q in pieces:
@@ -204,7 +303,8 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                 on_pieces.append({"label": t.label, "found": found_pieces})
 
     return {"gene": where["gene"]["name"], "chrom": chrom, "tss": tss, "strand": strand, "genome": project.genome.name,
-            "window": [float(min(where["window"])), float(max(where["window"]))], "context": [ca, cb], "opens": opens,
+            "window": list(window), "context": [ca, cb], "opens": opens, "joined": joined, "sites": site_rows,
+            "counts": counts,
             "panels": [list(s) for s in spans], "overview": rows, "tracks": tracks, "genes": genes, "marks": marks,
             "pieces": pieces, "changed": changed, "on_pieces": on_pieces, "logos": logo_rows, "effect": bool(effect),
             "sequence": project.genome.sequence is not None}

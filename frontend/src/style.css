@@ -141,9 +141,7 @@ canvas.pick { cursor: pointer; }
 #dna-cv { cursor: grab; touch-action: pan-y; }
 #dna-cv.grab { cursor: grabbing; }
 
-/* the page opened as a figure: the picture of the place, live; the viewer's own controls are away */
-:root[data-figure="true"] .top, :root[data-figure="true"] .controls, :root[data-figure="true"] #stage,
-:root[data-figure="true"] #hint, :root[data-figure="true"] #changes { display: none; }
+/* the drawing and what lies on it */
 .figure { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .figure[hidden] { display: none; }
 .figure-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
@@ -157,3 +155,9 @@ canvas.pick { cursor: pointer; }
 .fig-zoom .btn { min-width: 24px; height: 22px; padding: 0 6px; line-height: 1; background: rgba(255, 255, 255, .92); color: #181c21; border-color: #c9ced6; }
 .fig-how { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); padding: 8px 14px; border-radius: 6px;
   background: rgba(24, 28, 33, .82); color: #fff; font-size: 13px; pointer-events: none; }
+.top .right { margin-left: auto; }
+.readout { min-height: 16px; }
+.motif-row { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; min-height: 30px; }
+.here { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.here:has(#here-btn[hidden]) { display: none; }
+.chip[aria-pressed="true"] { opacity: .5; }

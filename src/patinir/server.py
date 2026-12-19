@@ -137,9 +137,12 @@ def locus(project: Project, gene: str) -> dict:
             "strand": known["strand"], "window": [-100_000, 100_000], "tracks": []}
 
 
-def _stretches(name: str, text: str) -> list[tuple[float, float]]:
-    out = []
+def _stretches(name: str, text: str) -> list:
+    out: list = []
     for part in [p for p in text.split(";") if p.strip()]:
+        if ":" in part:  # the genome's own positions (chr6:17991186-17992335): the model counts them
+            out.append(part.strip())
+            continue
         try:
             a, b = (float(x) for x in part.split(","))
         except ValueError:
@@ -185,7 +188,8 @@ def _per_track(project: Project, text: str, number: bool = False) -> dict | None
 
 
 def _said(project: Project, *, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
-          effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "", named: str = "") -> dict:
+          effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "", named: str = "",
+          motifs: str = "", open: bool = False) -> dict:
     """What an address says of a figure (``view=a,b;c,d&context=…&overview=1+2,3&…``), as ``model`` and
     ``picture.draw`` take it; tracks are named by their id or their place."""
     views = _stretches("view", view)
@@ -196,7 +200,8 @@ def _said(project: Project, *, view: str = "", context: str = "", dna: str = "",
         "show": (None if (found := _named(project, "show", show)) is True else found) if show.strip() else None,
         "effect": effect, "logos": [m.strip() for m in logos.split(",") if m.strip()][:6] or None,
         "ref": _per_track(project, ref), "draw": _per_track(project, draw), "full": _per_track(project, scale, number=True),
-        "figure": named or None}
+        "figure": named or None, "motifs": [m.strip() for m in motifs.split(",") if m.strip()][:12] or None,
+        "open": open}
 
 
 def draw_figure(project: Project, gene: str, *, width: int = 1000, density: int = 2, **said) -> dict:
@@ -206,7 +211,8 @@ def draw_figure(project: Project, gene: str, *, width: int = 1000, density: int 
     except ImportError:
         raise HTTPException(501, "a figure needs Pillow: pip install 'patinir[picture]'") from None
     try:
-        png, layout = draw_picture(project, gene, **_said(project, **said), width=max(480, min(1600, width)),
+        how = {k: v for k, v in _said(project, **said).items() if k not in ("motifs", "open")}
+        png, layout = draw_picture(project, gene, **how, width=max(480, min(1600, width)),
                                    scale=2 if density >= 2 else 1, fast=True)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
@@ -386,9 +392,11 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
     @router.get("/api/model")
     def get_model(gene: str, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
                   effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
-                  bins: int = 1000, pad: float = 0.5, figure: str = "", project: Project = ProjectDep) -> dict:
+                  bins: int = 1000, pad: float = 0.5, figure: str = "", motifs: str = "", open: bool = False,
+                  project: Project = ProjectDep) -> dict:
         return figure_model(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
-                            effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, named=figure, bins=bins, pad=pad)
+                            effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, named=figure, bins=bins, pad=pad,
+                            motifs=motifs, open=open)
 
     @router.get("/api/at")
     def get_at(gene: str, at: float, project: Project = ProjectDep) -> list[dict]:

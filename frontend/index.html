@@ -8,90 +8,50 @@
   <body>
     <main class="wrap">
       <header class="top">
-        <div class="where">
-          <h1 id="headline"></h1>
-          <p class="coords" id="coords"></p>
-        </div>
-        <div class="recent" id="recent" role="group" aria-label="Genes looked at"></div>
-        <div class="find right">
+        <div class="find">
           <input id="gene" type="search" autocomplete="off" spellcheck="false" placeholder="Go to a gene…" aria-label="Go to a gene" />
           <div class="menu" id="gene-menu" hidden></div>
         </div>
+        <div class="recent" id="recent" role="group" aria-label="Genes looked at"></div>
+        <button type="button" class="btn right" id="fig-reset">The gene</button>
       </header>
-
-      <section class="figure" id="figure" hidden>
-        <div class="figure-bar">
-          <span class="lab" id="fig-readout"></span>
-          <span class="figure-btns">
-            <button type="button" class="btn" id="fig-reset">As the figure</button>
-            <button type="button" class="btn" id="fig-full">All of the viewer</button>
-          </span>
-        </div>
-        <div class="figure-stage" id="fig-stage">
-          <canvas id="fig-cv" role="img" aria-label="The place as its figure draws it: the genes, the tracks of each view and the bases of a piece"></canvas>
-          <div class="fig-line" id="fig-line" hidden></div>
-          <div class="fig-zoom" id="fig-zoom" hidden>
-            <button type="button" class="btn" id="fig-out" aria-label="Zoom this part out">−</button>
-            <button type="button" class="btn" id="fig-in" aria-label="Zoom this part in">+</button>
-          </div>
-          <div class="fig-how" id="fig-how" hidden>Zoom a part with its − and +, or hold Ctrl and scroll</div>
-        </div>
-        <div class="note" id="fig-note" hidden></div>
-        <p class="hint">Each part is zoomed and moved on its own: the stretch above, each view and the bases. Drag a part to move it; zoom it with its − and +, with Ctrl and the wheel, or with a pinch. Click a place in a view and its bases open below.</p>
-      </section>
 
       <section class="controls" aria-label="What to show">
         <div class="refs" id="refs"></div>
-        <div class="field">
+        <div class="field" id="show-field">
           <span class="lab">Show</span>
           <div class="seg" id="mode" role="group" aria-label="Show">
             <button type="button" data-mode="whole">Whole window</button>
             <button type="button" data-mode="open">Open stretches only</button>
           </div>
         </div>
-        <div class="field">
-          <span class="lab" id="readout"></span>
-          <div class="zoom">
-            <button type="button" class="btn" id="zout" aria-label="Zoom out">−</button>
-            <button type="button" class="btn" id="zin" aria-label="Zoom in">+</button>
-            <button type="button" class="btn" id="zall">Whole window</button>
+        <div class="field" id="motif-field">
+          <span class="lab">Motif sites</span>
+          <div class="motif-row">
+            <div class="chips" id="motifs" role="group" aria-label="Motif sites shown"></div>
+            <div class="find small">
+              <input id="motif" type="search" autocomplete="off" spellcheck="false" placeholder="Add a motif…" aria-label="Add a motif" />
+              <div class="menu" id="motif-menu" hidden></div>
+            </div>
           </div>
-        </div>
-        <div class="legend" aria-hidden="true">
-          <span id="legend-less">less open</span>
-          <span class="mono" id="legend-lo">½×</span><span class="ramp"></span><span class="mono" id="legend-hi">2×</span>
-          <span id="legend-more">more open</span>
         </div>
       </section>
 
-      <div class="stage" id="stage">
-        <canvas id="cv" tabindex="0" role="img" aria-label="Chromatin accessibility per group along the locus, with genes and motif sites"></canvas>
-        <div class="dna" id="dna" hidden>
-          <canvas id="dna-cv" role="img" aria-label="The bases of the chosen piece and the motif sites on them"></canvas>
-          <div class="dna-head">
-            <span class="lab" id="dna-title"></span>
-            <span class="dna-btns">
-              <button type="button" class="btn" id="dna-all" hidden></button>
-              <button type="button" class="btn" id="dna-left" aria-label="The DNA before this">‹</button>
-              <button type="button" class="btn" id="dna-right" aria-label="The DNA after this">›</button>
-              <button type="button" class="btn" id="dna-close" aria-label="Close the DNA">×</button>
-            </span>
-          </div>
+      <div class="lab readout" id="fig-readout" aria-live="polite"></div>
+      <div class="figure-stage" id="fig-stage">
+        <canvas id="fig-cv" role="img" aria-label="The place as it is drawn: the genes, each track in each view, and the bases of a piece"></canvas>
+        <div class="fig-line" id="fig-line" hidden></div>
+        <div class="fig-zoom" id="fig-zoom" hidden>
+          <button type="button" class="btn" id="fig-out" aria-label="Zoom this part out">−</button>
+          <button type="button" class="btn" id="fig-in" aria-label="Zoom this part in">+</button>
+          <button type="button" class="btn" id="fig-close" aria-label="Close these bases" hidden>×</button>
         </div>
-        <div class="fig-how" id="how" hidden>Zoom with − and +, or hold Ctrl and scroll</div>
-        <div class="tip" id="tip" hidden></div>
-        <div class="note" id="note" hidden></div>
-        <button type="button" class="btn cfg" id="motif-btn" aria-haspopup="dialog" aria-expanded="false" hidden>
-          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 4h7M12 4h2M2 8h2M7 8h7M2 12h8M13 12h1" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="10.5" cy="4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="8" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11.5" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
-          <span>Motifs</span>
-        </button>
-        <div class="panel" id="motif-panel" role="dialog" aria-label="Motif sites to show" hidden>
-          <div class="find small">
-            <input id="motif" type="search" autocomplete="off" spellcheck="false" placeholder="Add a motif…" aria-label="Add a motif" />
-            <div class="menu" id="motif-menu" hidden></div>
-          </div>
-          <div class="chips" id="motifs" role="group" aria-label="Motif sites shown"></div>
-        </div>
+        <div class="fig-how" id="fig-how" hidden>Zoom a part with its − and +, or hold Ctrl and scroll</div>
+      </div>
+      <div class="note" id="fig-note" hidden></div>
+      <div class="here">
+        <button type="button" class="btn" id="here-btn" hidden>Motifs with a site in these bases</button>
+        <div class="chips" id="here"></div>
       </div>
       <p class="hint" id="hint"></p>
 

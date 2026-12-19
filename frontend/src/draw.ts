@@ -51,15 +51,25 @@ export interface Track {
   compare?: string; full?: number; high?: number; panels?: Stretch[]; over?: Stretch | null; items?: Box[];
 }
 export interface Gene { name: string; a: number; b: number; forward: boolean; opened: boolean; exons: Span[] }
-export interface Piece { panel: number; from: number; to: number; letters: string }
+export interface Piece {
+  panel: number; from: number; to: number; letters: string; chrom: string; start: number; end: number;
+  /** how much each base counts (a table of values per base): a row a track */
+  values: { title: string; strongest: number; largest: number; tracks: { label: string; values: number[] }[] } | null;
+}
 export interface Model {
   gene: string; chrom: string; tss: number; strand: number; genome: string; window: Span; context: Span;
   opens: boolean; panels: Span[]; overview: string[][]; tracks: Track[]; genes: Gene[];
   marks: { a: number; b: number; label: string }[]; pieces: Piece[];
   changed: { name: string; at: Record<string, string>[] }[];
   on_pieces: { label: string; found: [number, number, string][][] }[];
-  logos: { name: string; sites: [number, number][][]; chances: number[][] }[];
+  logos: { id: string; name: string; sites: [number, number][][]; chances: number[][] }[];
   effect: boolean; sequence: boolean;
+  /** the views are the gene's open stretches, laid end to end */
+  joined: boolean;
+  /** the chosen motifs' sites over each view: [from, to, how strong (0 to 1)] */
+  sites: { id: string; name: string; panels: [number, number, number][][] }[];
+  /** where the bases that count are, over each view (0 to 1 a column) */
+  counts: ({ from: number; to: number; title: string; values: number[] } | null)[];
 }
 export interface Placed { left: number; right: number; from: number; to: number; top: number; bottom: number }
 export interface Layout {
@@ -75,6 +85,8 @@ export interface How {
   /** the stretches drawn now, when they are not (or no longer) the ones the model was read for */
   panels?: Span[];
   context?: Span;
+  /** stretches laid end to end: the most a base may take (the scale stays put when they are few) */
+  most?: number;
 }
 
 // ---- reading what the server sends ------------------------------------------------------------
@@ -283,9 +295,35 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const spans = how.panels ?? m.panels;
   const [ca, cb] = how.context ?? m.context;
   const each = Math.floor((total - (spans.length - 1) * between) / spans.length);
-  interface P { a: number; b: number; x0: number; cols: number }
-  const P: P[] = spans.map(([a, b], i) => ({ a, b, x0: G + i * (each + between), cols: each }));
-  const C: P = { a: ca, b: cb, x0: G, cols: total };
+  /** a view: its stretch, where it is drawn, and which of the model's stretches holds it */
+  interface P { a: number; b: number; x0: number; cols: number; of: number }
+  const holds = (a: number, b: number): number => {
+    let best = 0;
+    let most = -Infinity;
+    m.panels.forEach(([pa, pb], i) => {
+      const shared = Math.min(b, pb) - Math.max(a, pa);
+      if (shared > most) {
+        most = shared;
+        best = i;
+      }
+    });
+    return best;
+  };
+  let P: P[];
+  if (m.joined) {
+    // open stretches end to end: each as wide as it is long, a narrow gap between two
+    const gap = 5;
+    const sum = spans.reduce((u, [a, b]) => u + (b - a), 0) || 1;
+    const k = Math.min((total - gap * (spans.length - 1)) / sum, how.most ?? Infinity);
+    let x = G;
+    P = spans.map(([a, b]) => {
+      const cols = Math.max(1, Math.round((b - a) * k));
+      const p = { a, b, x0: Math.round(x), cols, of: holds(a, b) };
+      x += cols + gap;
+      return p;
+    });
+  } else P = spans.map(([a, b], i) => ({ a, b, x0: G + i * (each + between), cols: each, of: holds(a, b) }));
+  const C: P = { a: ca, b: cb, x0: G, cols: total, of: 0 };
   const xp = (p: P, rel: number) => p.x0 + ((rel - p.a) / (p.b - p.a)) * p.cols;
   const INK = css(pal.ink);
   const INK2 = css(pal.ink2);
@@ -440,9 +478,24 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     height += h + 6;
     return item;
   });
-  const pieces = m.pieces.filter((q) => q.panel < P.length && q.from >= P[q.panel].a - 0.5 && q.to <= P[q.panel].b + 0.5);
+  // the chosen motifs' sites, a row a motif; where the bases that count are
+  const sitePlan = m.sites.map((row) => {
+    const item = { row, y: height };
+    height += 13 + 4;
+    return item;
+  });
+  const countsY = m.counts.length ? height : -1;
+  if (m.counts.length) height += 12 + 5;
+  /** the drawn view that shows a piece of bases (none when its view moved off it) */
+  const viewOf = (q: Piece) => P.findIndex((p) => p.of === q.panel && q.from >= p.a - 0.5 && q.to <= p.b + 0.5);
+  const pieces = m.pieces.filter((q) => viewOf(q) >= 0);
+  const pieceP = pieces.map((q) => P[viewOf(q)]);
   const pieceY = height;
-  if (pieces.length) height += 30 + 20 + 22 + m.on_pieces.length * 17 + m.changed.length * 19 + 6 + m.logos.length * 34;
+  const perBase = pieces.find((q) => q.values)?.values ?? null;
+  const IH = 30;
+  if (pieces.length)
+    height += 30 + 20 + 22 + m.on_pieces.length * 17 + m.changed.length * 19 + 6 + m.logos.length * 34
+      + (perBase ? 18 + perBase.tracks.length * IH : 0);
   height += 8;
 
   const rows: Layout["rows"] = [];
@@ -680,7 +733,14 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       const xb = Math.max(Math.min(W - 1, Math.max(G, cx(p.b))), xa + 2);
       pen.rect(xa, ry, xb - xa, fanY - ry, css(pal.ink, 0.07));
       fan(xa, xb, fanY, p.x0, p.x0 + p.cols, fanY + 34);
-      ruler(vy, p);
+      if (!m.joined) ruler(vy, p);
+      else {
+        // end to end there is no room for a ruler each: where its middle lies, when it has room for that
+        pen.line([[p.x0, vy], [p.x0 + p.cols, vy]], RULE, 1);
+        const label = dist(Math.round((p.a + p.b) / 2 / 100) * 100);
+        const lw = pen.width(label, f_num);
+        if (lw + 6 <= p.cols) T(p.x0 + (p.cols - lw) / 2, vy - 15, label, f_num, INK3);
+      }
     }
     contextBox = { left: G, right: G + total, from: ca, to: cb, top: 0, bottom: fanY };
   }
@@ -690,7 +750,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     let y = item.y;
     const groups = t.groups!;
     const n = groups.length;
-    const datas = t.panels!;
+    const datas = P.map((p) => t.panels![p.of]);
     const full = t.full!;
     const most = mostOf(datas, P, t.high ?? 0);
     const colourRef = Math.max(most, (t.high ?? 0) / 3);
@@ -826,6 +886,41 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     rows.push({ track: item.t.id, what: item.t.draw, top: item.y, bottom: item.y + item.h });
   }
 
+  for (const { row: sites, y } of sitePlan) {
+    for (const p of P) {
+      pen.rect(p.x0, y, p.cols, 13, WELL);
+      pen.clip(p.x0, y, p.cols, 13, () => {
+        for (const [a, b, strong] of sites.panels[p.of] ?? []) {
+          if (b < p.a || a > p.b) continue;
+          const x0 = xp(p, a);
+          pen.rect(x0, y + 2, Math.max(1.5, xp(p, b) - x0), 9, css(pal.ink, 0.3 + 0.6 * strong));
+        }
+      });
+    }
+    labels(y, [[sites.name, f_row, INK2]], y + 2);
+    rows.push({ track: sites.id, what: "sites", top: y, bottom: y + 13 });
+  }
+  if (countsY >= 0) {
+    // where the bases that count are: darker where a base counts for more
+    for (const p of P) {
+      const found = m.counts[p.of];
+      pen.rect(p.x0, countsY, p.cols, 12, WELL);
+      if (!found) continue;
+      const n = found.values.length;
+      pen.clip(p.x0, countsY, p.cols, 12, () => {
+        for (let i = 0; i < n; i++) {
+          if (found.values[i] < 0.08) continue;
+          const a = found.from + ((found.to - found.from) * i) / n;
+          const b = found.from + ((found.to - found.from) * (i + 1)) / n;
+          if (b < p.a || a > p.b) continue;
+          pen.rect(xp(p, a), countsY + 1, Math.max(1, xp(p, b) - xp(p, a)), 10, css(pal.ink, Math.min(1, found.values[i] / 0.7)));
+        }
+      });
+    }
+    labels(countsY - 1, [["Bases that count", f_row, INK2]], countsY + 2);
+    rows.push({ track: "", what: "counts", top: countsY, bottom: countsY + 12 });
+  }
+
   // marked stretches: a light band over every track, its words above the first
   if (m.marks.length && rows.length) {
     const top = Math.min(...rows.map((r) => r.top));
@@ -852,9 +947,9 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   if (pieces.length && rows.length) {
     const top = Math.min(...rows.map((r) => r.top));
     const ySeq = pieceY + 30 + 18;
-    const wide = pieces.map((q) => P[q.panel].cols / (q.to - q.from));
+    const wide = pieces.map((q, k) => pieceP[k].cols / (q.to - q.from));
     pieces.forEach((q, k) => {
-      const p = P[q.panel];
+      const p = pieceP[k];
       const n = q.to - q.from;
       const cw = wide[k];
       const xa = xp(p, q.from);
@@ -870,11 +965,11 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
         const lw = pen.width(label, f_num);
         T(Math.min(p.x0 + p.cols - lw, Math.max(p.x0, x - lw / 2)), ySeq - 17, label, f_num, INK3);
       }
-      pieceBoxes.push({ panel: q.panel, left: p.x0, right: p.x0 + p.cols, from: q.from, to: q.to, top: pieceY, bottom: height });
+      pieceBoxes.push({ panel: P.indexOf(p), left: p.x0, right: p.x0 + p.cols, from: q.from, to: q.to, top: pieceY, bottom: height });
     });
     const cell = (k: number, i: number, yy: number, letter: string, strong: boolean): void => {
       const cw = wide[k];
-      const x0 = P[pieces[k].panel].x0;
+      const x0 = pieceP[k].x0;
       const colour = BASE[letter] ?? pal.ink3;
       pen.rect(x0 + i * cw, yy, Math.max(0.5, cw - 1), 18, css(colour, strong ? 0.41 : 0.165));
       if (cw >= 3.8) {
@@ -894,7 +989,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       T(0, y + LH / 2 - 7, name(logo.name), f_row, INK2);
       const width = logo.chances.length;
       pieces.forEach((q, k) => {
-        const p = P[q.panel];
+        const p = pieceP[k];
         for (const [start, on] of logo.sites[m.pieces.indexOf(q)] ?? []) {
           for (let j = 0; j < width; j++) {
             const raw = on === 1 ? logo.chances[j] : [...logo.chances[width - 1 - j]].reverse();
@@ -920,7 +1015,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     for (const found of m.on_pieces) {
       T(0, y, name(found.label), f_row, INK2);
       pieces.forEach((q, k) => {
-        const p = P[q.panel];
+        const p = pieceP[k];
         const right = p.x0 + p.cols;
         let told = p.x0;  // where the words before these end: words under neighbours never touch
         for (const [i0, i1, words] of found.found[m.pieces.indexOf(q)] ?? []) {
@@ -945,6 +1040,32 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
         for (const [i, letter] of Object.entries(change.at[m.pieces.indexOf(q)] ?? {})) cell(k, Number(i), y, letter, true);
       });
       y += 19;
+    }
+    if (perBase) {
+      // how much each base counts: its letter as tall as that, upside down under the line when it
+      // counts against; the tallest letter of what is shown fills the row, unless it counts for little
+      let tallest = perBase.strongest * 0.12;
+      for (const q of pieces) for (const t of q.values?.tracks ?? []) for (const v of t.values) tallest = Math.max(tallest, Math.abs(v));
+      T(G + 2, y + 2, `${perBase.title} · tallest letter here: ${Math.round((tallest / perBase.largest) * 100)}% of the strongest base`, f_row, INK3);
+      y += 18;
+      perBase.tracks.forEach((track, ti) => {
+        const mid = y + (IH - 2) * 0.62;
+        T(0, y + 6, name(track.label), f_row, INK2);
+        pieces.forEach((q, k) => {
+          const p = pieceP[k];
+          pen.rect(p.x0, y, p.cols, IH - 2, WELL);
+          pen.line([[p.x0, mid], [p.x0 + p.cols, mid]], css(pal.ink3, 0.45), 1);
+          const values = q.values?.tracks[ti]?.values ?? [];
+          for (let i = 0; i < values.length; i++) {
+            const tall = (values[i] / tallest) * (IH - 2) * 0.58;
+            if (Math.abs(tall) < 0.7) continue;
+            const letter = q.letters[i];
+            // against: under the line, the letter upside down (a negative height turns it over)
+            pen.shape(LETTER[letter] ?? LETTER.A, p.x0 + i * wide[k], tall > 0 ? mid - tall : mid - tall, Math.max(0.5, wide[k] - 0.5), tall > 0 ? tall : tall, css(BASE[letter] ?? pal.ink3));
+          }
+        });
+        y += IH;
+      });
     }
   }
 
