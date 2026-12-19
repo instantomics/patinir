@@ -651,7 +651,7 @@ function words(): void {
   const step = width >= 2e6 ? 100000 : width >= 20000 ? 1000 : width >= 2000 ? 100 : 10;
   if (scene.mode === "whole") {
     $("readout").textContent = `${dist(scene.v0, step)} to ${dist(scene.v1, step)} · ${length(width)}`;
-    $("hint").textContent = "Scroll over the tracks to zoom, drag to move along the chromosome, double-click to zoom in. Click a place and its DNA opens out below, with the motif sites on it.";
+    $("hint").textContent = "Drag to move along the chromosome; zoom with − and +, with Ctrl and the wheel, a pinch or a double-click. Click a place and its DNA opens out below, with the motif sites on it.";
   } else {
     const all = total();
     const kind = picked ? "chosen" : "open";
@@ -1138,16 +1138,26 @@ cv.addEventListener("pointerleave", () => {
   tip.hidden = true;
   request();
 });
+// The wheel is the page's own (the tracks are tall: the page has to scroll). Along the chromosome
+// one zooms with Ctrl and the wheel or a pinch (and − and +), and moves by scrolling sideways.
+let howTimer = 0;
 cv.addEventListener("wheel", (e) => {
   if (!layout?.segs.length) return;
+  const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+  if (!sideways && !e.ctrlKey && !e.metaKey) {
+    $("how").hidden = false;
+    clearTimeout(howTimer);
+    howTimer = window.setTimeout(() => ($("how").hidden = true), 1800);
+    return;
+  }
   e.preventDefault();
   const q = local(e);
   const s = layout.segs[0];
   const [v0, v1] = view();
-  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+  if (sideways) {
     const bp = (e.deltaX * (s.b - s.a)) / (s.x1 - s.x0);
     setView(v0 + bp, v1 + bp);
-  } else zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004), axisAt(q.x));
+  } else zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.01), axisAt(q.x));
   showTip(q.x, q.y);
 }, { passive: false });
 cv.addEventListener("dblclick", (e) => {
