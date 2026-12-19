@@ -254,7 +254,10 @@ def write(
     reach = {chrom: max(last for _, last, _ in rows) + 1 for chrom, rows in owned.items() if rows}
     about = {"kind": "accessibility", "format": FORMAT, "genome": genome, "groups": groups, "step": step,
              "window": list(window), "unit": unit, "source": source or {}, "regions": regions,
-             "along": {"levels": list(LEVELS), "chromosomes": reach}, **({"axis": axis} if axis else {})}
+             "along": {"levels": list(LEVELS), "chromosomes": reach}, **({"axis": axis} if axis else {}),
+             # how high an open place of this store is (its 99.9th percentile): a stretch where
+             # nothing comes near it is drawn low, not stretched to fill its row
+             "high": float(np.percentile(np.concatenate([b.ravel() for b in blocks]), 99.9)) if blocks else 0.0}
     codec = BloscCodec(cname="zstd", clevel=5, shuffle="bitshuffle")
     store = ZipStore(tmp, mode="w", compression=zipfile.ZIP_STORED)
     group = zarr.create_group(store, attributes={"patinir": about})

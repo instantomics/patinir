@@ -28,6 +28,8 @@ export interface TrackInfo {
   /** as its project says: rows or band, and the change (a ratio) at which the colour is full */
   draw?: string | null;
   full_at?: number | null;
+  /** how high an open place of this track is: a row's scale never zooms in beyond a twentieth of it */
+  high?: number | null;
   source?: { draw?: string; variants?: { id: string; chrom?: string; edits: [number, string, string][] }[] };
 }
 export interface AlongOut {

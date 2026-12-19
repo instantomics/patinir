@@ -544,7 +544,9 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     if (f)
       for (const s of segs)
         for (let i = 0; i < f.at.length; i++) if (f.at[i] >= s.a && f.at[i] <= s.b && f.mx[i] > most) most = f.mx[i];
-    scale.set(t.info.id, most || 1);
+    // a stretch where nothing is open is drawn low: the scale stops zooming in at a twentieth of
+    // what an open place of this track reaches
+    scale.set(t.info.id, Math.max(most, (t.info.high ?? 0) / 20) || 1);
   }
   for (const row of rows) {
     const { t, gi, isRef } = row;
@@ -718,7 +720,9 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
     const { t, gi } = st;
     const g = t.info.groups[gi];
     const f = open ? t.own : (t.field ?? t.own);
-    const most = scale.get(t.info.id)!;
+    // colour needs an open place: against what an open place of this track reaches, not only
+    // the highest in view (else a closed stretch is coloured by its noise)
+    const most = Math.max(scale.get(t.info.id)!, (t.info.high ?? 0) / 3);
     const hpx = Math.max(2, Math.round(SH * dpr));
     const fullLog = Math.log2(scene.full[t.info.id] ?? 2);
     for (const s of segs) {
@@ -770,7 +774,7 @@ export function draw(cv: HTMLCanvasElement, stage: HTMLElement, scene: Scene): L
   for (const band of bands) {
     const f = open ? band.t.own : (band.t.field ?? band.t.own);
     const groups = band.t.info.groups;
-    const most = scale.get(band.t.info.id)!;
+    const most = Math.max(scale.get(band.t.info.id)!, (band.t.info.high ?? 0) / 3);
     const n = groups.length;
     const at = groups.map((g, gi) => g.position ?? gi);
     const hpx = Math.max(2, Math.round(BAND * dpr));
