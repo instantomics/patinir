@@ -58,6 +58,8 @@ export interface Gene {
   name: string; a: number; b: number; forward: boolean; opened: boolean; exons: Span[];
   /** where its other transcripts start */
   starts?: number[];
+  /** the part of its exons that is read into protein (none: not a coding gene) */
+  cds?: Span[];
 }
 export interface Piece {
   panel: number; from: number; to: number; letters: string; chrom: string; start: number; end: number;
@@ -624,11 +626,15 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     for (const { q0, q1, tx, text, g } of lane) {
       const colour = g.opened ? INK : INK3;
       pen.line([[q0, y], [q1, y]], colour, 1);
-      for (const [e0, e1] of g.exons) {
-        const x0 = cx(e0);
-        const x1 = cx(e1);
-        if (x1 >= G && x0 <= W) pen.rect(Math.max(G, x0), y - 4, Math.max(1, Math.min(W - 1, x1) - Math.max(G, x0)), 8, colour);
-      }
+      // an exon is a low box where it is not read into protein (UTR, or a gene that makes none)
+      // and a tall one where it is coding
+      const box = (r0: number, r1: number, tall: number): void => {
+        const x0 = cx(r0);
+        const x1 = cx(r1);
+        if (x1 >= G && x0 <= W) pen.rect(Math.max(G, x0), y - tall / 2, Math.max(1, Math.min(W - 1, x1) - Math.max(G, x0)), tall, colour);
+      };
+      for (const [e0, e1] of g.exons) box(e0, e1, g.cds ? 4 : 8);
+      for (const [c0, c1] of g.cds ?? []) box(c0, c1, 10);
       if (text) T(tx, y - 7, text, g.opened ? f_geneBold : f_gene, g.opened ? INK : INK2);
       // its other starts: a short tick above its line for each of its other transcripts
       for (const s of g.starts ?? []) {

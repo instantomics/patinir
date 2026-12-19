@@ -283,6 +283,8 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
             genes.append({"name": g["name"], "a": a, "b": b, "forward": g["strand"] * strand == 1,
                           "opened": g["name"] == where["gene"]["name"],
                           "exons": [sorted((rel(e0), rel(e1))) for e0, e1 in g["exons"]],
+                          # the part of its exons that is read into protein (none: not a coding gene)
+                          "cds": [sorted((rel(c0), rel(c1))) for c0, c1 in g["cds"]],
                           "starts": sorted(rel(s) for s in others.get(g["gene_id"], ()) if abs(s - own) > 5)[:40]})
     # where each track's model put the gene's start, when that is not where the genome's genes put it
     labels = {t.id: t.label for t in project.tracks}
@@ -414,6 +416,39 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                 found_pieces.append(sorted(found))
             if any(found_pieces):
                 on_pieces.append({"label": t.label, "found": found_pieces})
+        # what the bases are in the gene opened: 5' UTR, coding, intron, 3' UTR (its canonical transcript)
+        opened = project.genome.genes.gene(where["gene"]["name"]) if project.genome.genes is not None else None
+        if opened is not None and str(opened["chrom"]).removeprefix("chr") == str(chrom).removeprefix("chr"):
+            exons, cds = opened["exons"], opened["cds"]
+            first, last = (min(c[0] for c in cds), max(c[1] for c in cds)) if cds else (None, None)
+
+            def part(position: int) -> str:
+                if not opened["start"] <= position < opened["end"]:
+                    return ""
+                if not any(e0 <= position < e1 for e0, e1 in exons):
+                    return "intron"
+                if first is None:
+                    return "exon (no protein)"
+                if any(c0 <= position < c1 for c0, c1 in cds):
+                    return "coding"
+                before = position < first if opened["strand"] == 1 else position >= last
+                return "5′ UTR" if before else "3′ UTR"
+
+            in_gene = []
+            for q in pieces:
+                n = q["to"] - q["from"]
+                kinds = [part(q["start"] + i if strand == 1 else q["end"] - 1 - i) for i in range(n)]
+                runs, i = [], 0
+                while i < n:
+                    j = i
+                    while j + 1 < n and kinds[j + 1] == kinds[i]:
+                        j += 1
+                    if kinds[i]:
+                        runs.append([i, j, kinds[i]])
+                    i = j + 1
+                in_gene.append(runs)
+            if any(in_gene):
+                on_pieces.insert(0, {"label": f"In {opened['name']}", "found": in_gene})
 
     return {"gene": where["gene"]["name"], "chrom": chrom, "tss": tss, "strand": strand, "genome": project.genome.name,
             "window": list(window), "context": [ca, cb], "opens": opens, "joined": joined, "sites": site_rows,
