@@ -484,14 +484,13 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       }
     }
   const fanY = height;
-  if (m.opens) height += FAN + 26;  // the fans from the context down to the views, and the views' own rulers
   // a view that shows named regions has them over it: a bar where each lies with its name on it
   // (and what it is, where there is room): the same name in every figure
   const headed = m.opens && !m.joined && P.some((p) => regs.some((r) => r.b >= p.a && r.a <= p.b));
-  if (headed) height += 20;
-  // the genes again, cut to each view: close in, where a gene starts, where its exons end and
-  // where it starts and stops being read into protein. Names go over the line, or under it when
-  // another name is in the way there: the row is only as tall as that needs.
+  // the genes again, cut to each view, on the view's own ruler: close in, where a gene starts,
+  // where its exons end and where it starts and stops being read into protein, named among the
+  // ruler's distances (a name takes the place of a distance it would run into). A name goes
+  // under the line when another name is in the way over it.
   type Named = { x: number; tx: number; words: string; colour: string; font: Font; side: number };
   const landmarks = (p: P): Named[] => {
     const edge = p.x0 + p.cols;
@@ -529,10 +528,13 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     }
     return out;
   };
-  const cutY = m.opens && !m.joined && P.some((p) => m.genes.some((g) => g.b >= p.a && g.a <= p.b)) ? height : -1;
-  const cutNames = cutY >= 0 ? P.map(landmarks) : [];
-  const cutH = cutNames.some((names) => names.some((q) => q.side === 1)) ? 42 : 30;
-  if (cutY >= 0) height += cutH;
+  const cut = m.opens && !m.joined && P.some((p) => m.genes.some((g) => g.b >= p.a && g.a <= p.b));
+  const cutNames = cut ? P.map(landmarks) : [];
+  const under = cutNames.some((names) => names.some((q) => q.side === 1));
+  // the fans from the context down to the views, and the views' own rulers (their line at vy)
+  const vy = fanY + FAN + (headed ? 20 : 0) + (cut ? 22 : 20);
+  const cutBottom = vy + (under ? 22 : 8);
+  if (m.opens) height = cut ? cutBottom : vy + 6;
 
   type Plan = { t: Track; y: number; first: number; strips: number[]; sh: number; stacked: boolean };
   const plan: Plan[] = [];
@@ -635,7 +637,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   if (plan.length && !several) legend(plan[0].t, 6);
 
   /** a line over a panel with ticks, each with how far it is from the gene's start */
-  const ruler = (y: number, p: P): void => {
+  const ruler = (y: number, p: P, taken: [number, number][] = [], up = 17): void => {
     const x0 = p.x0;
     const x1 = p.x0 + p.cols;
     pen.line([[x0, y], [x1, y]], RULE, 1);
@@ -645,10 +647,13 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     const step = unit * ([1, 2, 5, 10, 20, 50, 100].find((k) => span / (k * unit) <= ticks) ?? 100);
     for (let tick = Math.ceil(p.a / step) * step; tick <= p.b; tick += step) {
       const x = xp(p, tick);
-      pen.line([[x, y - 4], [x, y]], INK3, 1);
       const label = dist(tick);
       const lw = pen.width(label, f_num);
-      T(Math.min(x1 - lw, Math.max(x0, x - lw / 2)), y - 17, label, f_num, label === "TSS" ? INK : INK3);
+      const tx = Math.min(x1 - lw, Math.max(x0, x - lw / 2));
+      // a name of the gene there says more than how far it is
+      if (taken.some(([u, w]) => tx < w + 8 && tx + lw > u - 8)) continue;
+      pen.line([[x, y - 4], [x, y]], INK3, 1);
+      T(tx, y - up, label, f_num, label === "TSS" ? INK : INK3);
     }
   };
   /** a stretch opening out: from x0..x1 at y0 to x2..x3 at y1 */
@@ -871,7 +876,6 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   let contextBox: Placed | null = null;
   if (m.opens) {
     // where each view lies in its surroundings, opening out into its tracks below
-    const vy = fanY + FAN + 20 + (headed ? 20 : 0);
     if (headed)
       for (const p of P) {
         const hy = fanY + FAN + 2;
@@ -901,7 +905,10 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       const xb = Math.max(Math.min(W - 1, Math.max(G, cx(p.b))), xa + 2);
       pen.rect(xa, ry, xb - xa, fanY - ry, css(pal.ink, 0.07));
       fan(xa, xb, fanY, p.x0, p.x0 + p.cols, fanY + FAN);
-      if (!m.joined) ruler(vy, p);
+      if (!m.joined) {
+        const names = cutNames[P.indexOf(p)] ?? [];
+        ruler(vy, p, names.filter((q) => q.side === 0).map((q) => [q.tx, q.tx + pen.width(q.words, q.font)]), cut ? 21 : 17);
+      }
       else {
         // end to end there is no room for a ruler each: where its middle lies, when it has room for that
         pen.line([[p.x0, vy], [p.x0 + p.cols, vy]], RULE, 1);
@@ -912,11 +919,11 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     }
     contextBox = { left: G, right: G + total, from: ca, to: cb, top: 0, bottom: fanY };
   }
-  if (cutY >= 0) {
-    const yl = cutY + 20;  // the transcripts' line
-    T(0, cutY + 13, "Genes", f_small, INK3);
+  if (cut) {
+    const yl = vy;  // the transcripts' line is the ruler's
+    const cutY = vy - 20;
     P.forEach((p, k) => {
-      pen.clip(p.x0, cutY, p.cols, cutH, () => {
+      pen.clip(p.x0, cutY - 2, p.cols, cutBottom - cutY + 2, () => {
         for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
           if (g.b < p.a || g.a > p.b) continue;
           const colour = g.opened ? INK : INK3;
@@ -941,14 +948,14 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       for (const q of cutNames[k]) {
         if (q.side === 0) {
           T(q.tx, cutY - 1, q.words, q.font, q.colour);
-          pen.line([[q.x, cutY + 11], [q.x, yl - 6]], q.colour, 1);
+          pen.line([[q.x, yl - 9], [q.x, yl - 6]], q.colour, 1);
         } else {
           T(q.tx, yl + 10, q.words, q.font, q.colour);
           pen.line([[q.x, yl + 6], [q.x, yl + 10]], q.colour, 1);
         }
       }
     });
-    rows.push({ track: "genes", what: "genes", top: cutY, bottom: cutY + cutH });
+    rows.push({ track: "genes", what: "genes", top: cutY - 2, bottom: cutBottom });
   }
 
   for (const item of plan) {
