@@ -911,8 +911,9 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
         if (g.cds?.length) {
           const from = Math.min(...g.cds.map((c) => c[0]));
           const to = Math.max(...g.cds.map((c) => c[1]));
-          name(xp(p, g.forward ? from : to), `${whose}coding starts`, colour);
-          name(xp(p, g.forward ? to : from), `${whose}coding ends`, colour);
+          // where it starts and stops being read into protein, as people say them
+          name(xp(p, g.forward ? from : to), `${whose}AUG`, colour);
+          name(xp(p, g.forward ? to : from), `${whose}stop`, colour);
         }
         // where an exon ends and the next begins, each once
         const exons = [...g.exons].sort((u, w) => (g.forward ? u[0] - w[0] : w[0] - u[0]));
