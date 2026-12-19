@@ -635,8 +635,10 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     if (m.overview.length) said.overview = m.overview.map((row) => (row.length > 1 ? row.map(label) : label(row[0])));
     const shown = m.tracks.filter((t) => t.shown);
     if (shown.length < m.tracks.length) said.show = shown.map((t) => t.label);
-    if (chosen.length) said.motifs = chosen.map((id) => project.motifs.find((x) => x.id === id)?.name ?? id);
-    const only = m.logos.filter((l) => !chosen.includes(l.id)).map((l) => l.name);
+    // the motifs whose sites are a row (chosen here, or said by the figure it was opened as), then those only on the bases
+    const rowed = m.sites.map((x) => x.id);
+    if (rowed.length) said.motifs = m.sites.map((x) => x.name);
+    const only = m.logos.filter((l) => !rowed.includes(l.id)).map((l) => l.name);
     if (only.length) said.logos = only;
     if (m.effect) said.effect = true;
     return said;
