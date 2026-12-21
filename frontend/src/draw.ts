@@ -60,6 +60,11 @@ export interface Gene {
   starts?: number[];
   /** the part of its exons that is read into protein (none: not a coding gene) */
   cds?: Span[];
+  /** a transcript the view itself draws (one of the genome's, or an mRNA of its own): drawn
+   *  before the genes around it, and a line of its own where they would lie over each other */
+  said?: boolean;
+  /** an mRNA of the view's own (from reads, a GTF of its own): named as given, not as a gene */
+  own?: boolean;
 }
 export interface Piece {
   panel: number; from: number; to: number; letters: string; chrom: string; start: number; end: number;
@@ -428,16 +433,24 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   // genes over the context (the view itself without one), in lanes, each with room for its name
   const f_gene: Font = { px: 10.5, italic: true };
   const f_geneBold: Font = { px: 10.5, bold: true, italic: true };
+  // an mRNA the view says itself is no gene: its name is written upright
+  const f_said: Font = { px: 10.5 };
+  const f_saidBold: Font = { px: 10.5, bold: true };
+  const fontOf = (g: Gene): Font => (g.own ? (g.opened ? f_saidBold : f_said) : g.opened ? f_geneBold : f_gene);
   const cx = (rel: number) => xp(C, rel);
   type Laid = { left: number; right: number; q0: number; q1: number; tx: number; text: string; g: Gene };
   const lanes: Laid[][] = [];
-  const first = [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened) || w.b - w.a - (u.b - u.a));
+  // the transcripts the view names come first and each gets a lane of its own if it must: they
+  // are what the drawing is about, the genes around them fill the lanes that are left
+  const saidGenes = m.genes.filter((g) => g.said).length;
+  const order = (g: Gene) => Number(g.opened) * 2 + Number(!!g.said);
+  const first = [...m.genes].sort((u, w) => order(w) - order(u) || w.b - w.a - (u.b - u.a));
   for (const g of first.slice(0, 60)) {
     const q0 = Math.max(G, cx(g.a));
     const q1 = Math.min(W - 1, cx(g.b));
     if (q1 < G || q0 > W - 1) continue;
     let text = g.forward ? `${g.name} →` : `← ${g.name}`;
-    const tw = pen.width(text, g.opened ? f_geneBold : f_gene);
+    const tw = pen.width(text, fontOf(g));
     let tx = q0 - tw - 5 > G ? q0 - tw - 5 : q1 + 5;
     if (tx + tw > W) {
       tx = q0;
@@ -447,7 +460,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     const right = Math.max(q1, tx + tw) + 6;
     const lane = lanes.find((l) => l.every((o) => right < o.left || left > o.right));
     if (lane) lane.push({ left, right, q0, q1, tx, text, g });
-    else if (lanes.length < 3) lanes.push([{ left, right, q0, q1, tx, text, g }]);
+    else if (lanes.length < Math.max(3, Math.min(6, saidGenes + 1))) lanes.push([{ left, right, q0, q1, tx, text, g }]);
   }
   const geneY = height;
   height += Math.max(1, lanes.length) * 17 + 10;
@@ -491,6 +504,12 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   // which exon each is and where it starts and stops being read into protein, named among the
   // ruler's distances (a name takes the place of a distance it would run into). A name goes
   // under the line when another name is in the way over it.
+  // A transcript the view names, other than the one standing for the gene, lies on a line of its
+  // own under the ruler's, named in the column of names: so two mRNAs of one gene are read apart.
+  const stack = first.filter((g) => g.said && !g.opened).slice(0, 5);
+  /** which line under the ruler's a transcript lies on in a view (0: the ruler's own) */
+  const stackOf = (g: Gene): number => (g.said && !g.opened ? stack.indexOf(g) + 1 : 0);
+  const LINE = 18;
   type Named = { x: number; tx: number; words: string; colour: string; font: Font; side: number };
   const landmarks = (p: P): Named[] => {
     const edge = p.x0 + p.cols;
@@ -507,7 +526,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       out.push({ x, tx, words, colour, font, side });
     };
     for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
-      if (g.b < p.a || g.a > p.b) continue;
+      if (g.b < p.a || g.a > p.b || stackOf(g)) continue;  // a line of its own: named there
       const colour = g.opened ? INK : INK2;
       const whose = g.opened ? "" : `${g.name} `;
       name(g.forward ? g.a : g.b, `${whose}TSS`, colour, { px: 9.5, bold: true });
@@ -530,9 +549,13 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   const cut = m.opens && !m.joined && P.some((p) => m.genes.some((g) => g.b >= p.a && g.a <= p.b));
   const cutNames = cut ? P.map(landmarks) : [];
   const under = cutNames.some((names) => names.some((q) => q.side === 1));
+  // how many lines of transcripts any view holds under its ruler
+  const deepest = cut
+    ? Math.max(0, ...P.map((p) => Math.max(0, ...m.genes.filter((g) => g.b >= p.a && g.a <= p.b).map(stackOf))))
+    : 0;
   // the fans from the context down to the views, and the views' own rulers (their line at vy)
   const vy = fanY + FAN + (headed ? 20 : 0) + (cut ? 22 : 20);
-  const cutBottom = vy + (under ? 22 : 8);
+  const cutBottom = vy + deepest * LINE + (under ? 22 : 8);
   if (m.opens) height = cut ? cutBottom : vy + 6;
 
   type Plan = { t: Track; y: number; first: number; strips: number[]; sh: number; stacked: boolean };
@@ -686,7 +709,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       };
       for (const [e0, e1] of g.exons) box(e0, e1, g.cds ? 4 : 8);
       for (const [c0, c1] of g.cds ?? []) box(c0, c1, 10);
-      if (text) T(tx, y - 7, text, g.opened ? f_geneBold : f_gene, g.opened ? INK : INK2);
+      if (text) T(tx, y - 7, text, fontOf(g), g.opened ? INK : INK2);
       // its other starts: a short tick above its line for each of its other transcripts
       for (const s of g.starts ?? []) {
         const x = cx(s);
@@ -919,18 +942,20 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     contextBox = { left: G, right: G + total, from: ca, to: cb, top: 0, bottom: fanY };
   }
   if (cut) {
-    const yl = vy;  // the transcripts' line is the ruler's
+    const yl = vy;  // the gene's line is the ruler's; a named transcript lies under it
+    const deep = yl + deepest * LINE;
     const cutY = vy - 20;
     P.forEach((p, k) => {
       pen.clip(p.x0, cutY - 2, p.cols, cutBottom - cutY + 2, () => {
         for (const g of [...m.genes].sort((u, w) => Number(w.opened) - Number(u.opened))) {
           if (g.b < p.a || g.a > p.b) continue;
+          const y = yl + stackOf(g) * LINE;
           const colour = g.opened ? INK : INK3;
-          pen.line([[xp(p, Math.max(p.a, g.a)), yl], [xp(p, Math.min(p.b, g.b)), yl]], colour, 1);
+          pen.line([[xp(p, Math.max(p.a, g.a)), y], [xp(p, Math.min(p.b, g.b)), y]], colour, 1);
           const box = (r0: number, r1: number, tall: number): void => {
             if (r1 < p.a || r0 > p.b) return;
             const x0 = xp(p, Math.max(p.a, r0));
-            pen.rect(x0, yl - tall / 2, Math.max(1, xp(p, Math.min(p.b, r1)) - x0), tall, colour);
+            pen.rect(x0, y - tall / 2, Math.max(1, xp(p, Math.min(p.b, r1)) - x0), tall, colour);
           };
           for (const [e0, e1] of g.exons) box(e0, e1, g.cds ? 5 : 9);
           for (const [c0, c1] of g.cds ?? []) box(c0, c1, 11);
@@ -939,8 +964,8 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
           const way = g.forward ? 1 : -1;
           if (tss >= p.a && tss <= p.b) {
             const x = xp(p, tss);
-            pen.line([[x, yl - 9], [x + 8 * way, yl - 9]], colour, 1);
-            pen.polygon([[x + 12 * way, yl - 9], [x + 7 * way, yl - 12], [x + 7 * way, yl - 6]], colour);
+            pen.line([[x, y - 9], [x + 8 * way, y - 9]], colour, 1);
+            pen.polygon([[x + 12 * way, y - 9], [x + 7 * way, y - 12], [x + 7 * way, y - 6]], colour);
           }
         }
       });
@@ -949,10 +974,17 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
           T(q.tx, cutY - 1, q.words, q.font, q.colour);
           pen.line([[q.x, yl - 9], [q.x, yl - 6]], q.colour, 1);
         } else {
-          T(q.tx, yl + 10, q.words, q.font, q.colour);
-          pen.line([[q.x, yl + 6], [q.x, yl + 10]], q.colour, 1);
+          T(q.tx, deep + 10, q.words, q.font, q.colour);
+          pen.line([[q.x, deep + 6], [q.x, deep + 10]], q.colour, 1);
         }
       }
+    });
+    // which line under the ruler is which mRNA, in the column of names
+    stack.forEach((g, i) => {
+      if (!P.some((p) => g.b >= p.a && g.a <= p.b)) return;
+      let text = g.name;
+      while (text.length > 4 && pen.width(text, f_small) > G - 10) text = `${text.slice(0, -2).trimEnd()}…`;
+      T(0, yl + (i + 1) * LINE - 7, text, f_small, INK3);
     });
     rows.push({ track: "genes", what: "genes", top: cutY - 2, bottom: cutBottom });
   }

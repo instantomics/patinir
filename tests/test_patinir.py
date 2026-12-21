@@ -6,6 +6,7 @@ import struct
 import numpy as np
 from fastapi.testclient import TestClient
 
+import patinir
 from patinir import Annotation, Fasta, Genome, Motif, Project, Track, TwoBit, scan
 from patinir import store as stores
 from patinir.server import create_app
@@ -194,4 +195,47 @@ def test_a_view_is_built_in_python_and_saved(tmp_path):
     assert again.regions["E1"] == {"chrom": "chr1", "start": 4301, "end": 4700, "label": "the near one"}
     edits = again.tracks[0].store.about["source"]["variants"]
     assert [v["edits"] for v in edits] == [[[4500, "G", "C"], [4501, "G", "C"]], [[4600, "A", "T"]]]
+
+
+def test_two_mrnas_of_a_gene_are_drawn_apart(tmp_path):
+    """A gene whose two promoters are used by different cells: both of the genome's transcripts
+    drawn in full, and beside them an mRNA of one's own, from reads the annotation has wrong."""
+    from patinir import View
+    from patinir.model import model
+
+    lines = [
+        'chr1\tx\ttranscript\t1001\t3000\t.\t+\t.\tgene_id "G1"; transcript_id "T1"; transcript_name "Abc1-201"; gene_name "Abc1"; gene_biotype "protein_coding"; tag "Ensembl_canonical";',
+        'chr1\tx\texon\t1001\t1200\t.\t+\t.\tgene_id "G1"; transcript_id "T1";',
+        'chr1\tx\texon\t2001\t3000\t.\t+\t.\tgene_id "G1"; transcript_id "T1";',
+        'chr1\tx\tCDS\t2001\t2900\t.\t+\t.\tgene_id "G1"; transcript_id "T1";',
+        # the second promoter, as the annotation has it: it breaks off in the first intron
+        'chr1\tx\ttranscript\t1501\t1800\t.\t+\t.\tgene_id "G1"; transcript_id "T2"; transcript_name "Abc1-202"; gene_name "Abc1"; gene_biotype "protein_coding";',
+        'chr1\tx\texon\t1501\t1800\t.\t+\t.\tgene_id "G1"; transcript_id "T2";',
+    ]
+    (tmp_path / "genes.gtf").write_text("\n".join(lines) + "\n")
+    genes = Annotation.from_gtf(tmp_path / "genes.gtf")
+    genes.save(tmp_path / "genes.npz")
+    assert [t["transcript"] for t in genes.transcripts_of("Abc1")] == ["Abc1-201", "Abc1-202"]
+    assert genes.transcript("abc1-202")["start"] == 1500 and genes.transcript("T2")["end"] == 1800
+
+    view = View("Abc1", chrom="chr1", tss=1000, strand=1, genome="tiny", genes=tmp_path / "genes.npz")
+    view.add_track("Accessibility", np.zeros((1, 3000), dtype=np.float32), groups=["Control"], start=500)
+    view.show_transcripts("Abc1-201", "Abc1-202")
+    # what the reads say: the second promoter's exon, spliced into the first one's last exon
+    view.add_transcript("Abc1 KC (reads)", chrom="chr1", strand="+",
+                        exons=[(1501, 1800), (2001, 3000)], coding=(2001, 2900))
+    drawn = model(view.project(), "Abc1", view=(0, 2000), bins=600)["genes"]
+    # the gene's canonical transcript is not drawn twice: the named ones stand in its place
+    assert [g["name"] for g in drawn] == ["Abc1-201", "Abc1-202", "Abc1 KC (reads)"]
+    assert [g["opened"] for g in drawn] == [True, False, False]   # the first stands for the gene
+    assert [g.get("own") for g in drawn] == [False, False, True]  # drawn as an mRNA, not a gene
+    assert drawn[1]["a"] == 500 and drawn[1]["b"] == 800          # where the annotation breaks off
+    assert drawn[2]["exons"] == [[500, 800], [1000, 2000]] and drawn[2]["cds"] == [[1000, 1900]]
+
+    saved = view.save("abc1 mrnas", tmp_path)
+    again = Project.from_view(saved, genome=tmp_path)
+    assert [(t.name, t.own) for t in again.transcripts] == [
+        ("Abc1-201", False), ("Abc1-202", False), ("Abc1 KC (reads)", True)]
+    # a GTF of one's own brings its transcripts in, named as it names them
+    assert [t.name for t in patinir.Transcript.from_gtf(tmp_path / "genes.gtf", ["Abc1-202"])] == ["Abc1-202"]
 

@@ -121,6 +121,41 @@ over each other in one row, each to its own top.
 whatever start each track's model took. So the same number of bases from the start is the same
 place in every view of that gene; a genome without genes takes the first track's own start.
 
+### Two mRNAs of one gene, and an annotation of your own
+
+The gene row shows a gene's canonical transcript. Where that is not the mRNA you mean — a gene
+whose two promoters are used by different cells, or one the reference has wrong — a view says
+which transcripts to draw, each on a line of its own with its name:
+
+```python
+view.show_transcripts("Cdh5-201", "Cdh5-202")       # of the genome's own genes, both in full
+view.add_transcript("Cdh5 KC (reads)", chrom="chr8", strand="+",   # an mRNA of your own
+                    exons=[(104837939, 104838146), (104839512, 104839734)],
+                    coding=(104839531, 104869630))  # the start codon through the stop
+view.add_transcripts_from_gtf("assembled.gtf", ["MSTRG.42.3"])     # or from a GTF of your own
+```
+
+or in the view's file:
+
+```yaml
+transcripts:
+  - Cdh5-201                                 # a transcript of the genome's, by its name or id
+  - Cdh5-202
+  - name: Cdh5 KC (reads)                    # an mRNA of your own, drawn beside them
+    chrom: chr8
+    strand: +
+    exons: [[104837939, 104838146], [104839512, 104839734]]
+    coding: [104839531, 104869630]           # left out: an mRNA that makes no protein
+  - gtf: assembled.gtf                       # every transcript of a GTF of your own
+    names: [MSTRG.42.3]                      # or only these
+```
+
+Naming any transcript of a gene puts those in the place of its canonical one, so nothing is
+drawn twice; the first of them stands for the gene (its landmarks are named without its name
+before them, and the row under a piece of bases says what they are in it). An mRNA of your own
+is drawn beside the genome's, its name upright: it is no gene's name. In a zoom each lies on a
+line of its own, named in the column of names, so two first exons are read apart.
+
 ## What it shows
 
 - **The change**, a row a group: where it is more open (red) or less open (blue) than the group
@@ -134,7 +169,8 @@ place in every view of that gene; a genome without genes takes the first track's
 - **The largest changes in the genome**, as a list to jump from: you need not know the gene
   beforehand.
 - **Genes** (each one's canonical transcript, exons and coding parts) and **motif sites** (scanned
-  when a stretch is looked at, from any motif file in MEME's format).
+  when a stretch is looked at, from any motif file in MEME's format). A view can draw several
+  transcripts of a gene, and mRNAs of its own, each on a line of its own.
 - **The DNA of a piece**: click a place and it opens out below the tracks, as the stretches open
   out of the genes: its bases and every motif with a site on them, and, where the project has
   a table of values per base (an importance from AlphaGenome or another model), each base's

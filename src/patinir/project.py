@@ -131,6 +131,139 @@ def read_regions(said) -> dict:
     return out
 
 
+#: how many transcripts a GTF of one's own may bring in without naming them
+MAX_FROM_GTF = 2000
+
+
+@dataclass
+class Transcript:
+    """One mRNA drawn in the gene row, beside (or in place of) what the genome's own genes say.
+
+    Two kinds, both in a view's ``transcripts``:
+
+    - **the genome's own**, named (``Cdh5-202``): a transcript of its GTF, drawn in full rather
+      than as a tick. Naming any transcript of a gene puts those in the place of its canonical
+      one, so a gene with two promoters shows both.
+    - **its own** (``own``): an mRNA the view itself says, from reads, a GTF of its own or a
+      model, drawn beside the genome's and named as it is given (not in a gene's italics).
+
+    Coordinates are 0-based, a stretch ``[start, end)``, as the genome's genes are."""
+
+    name: str
+    chrom: str
+    start: int
+    end: int
+    strand: int
+    exons: list[list[int]] = field(default_factory=list)
+    #: the part of its exons that is read into protein (none: an mRNA that makes none)
+    cds: list[list[int]] = field(default_factory=list)
+    #: the gene it belongs to, for one of the genome's own: its canonical transcript steps aside
+    gene: str = ""
+    own: bool = True
+
+    @classmethod
+    def of_row(cls, row: dict) -> Transcript:
+        """A transcript of the genome's annotation (``Annotation.transcript``), as it is named."""
+        return cls(name=row.get("transcript") or row["id"], chrom=row["chrom"], start=row["start"],
+                   end=row["end"], strand=row["strand"], exons=[list(e) for e in row["exons"]],
+                   cds=[list(c) for c in row["cds"]], gene=row["name"], own=False)
+
+    @classmethod
+    def of_said(cls, said: dict) -> Transcript:
+        """An mRNA of the view's own, as a file says it: ``{name, chrom, strand, exons, coding}``
+        with the genome's own positions (one-based, both ends in). ``coding`` is where it is read
+        into protein, from the first base of the start codon through the last of the stop
+        (``[104839531, 104869630]``), taken over its exons; a transcript without it makes no
+        protein. Its start and end are its exons', unless they are given."""
+        exons = []
+        for e in said.get("exons") or []:
+            a, b = (e["start"], e["end"]) if isinstance(e, dict) else (e[0], e[1])
+            if int(b) < int(a):
+                raise ValueError(f"an exon of {said.get('name')!r} ends before it starts")
+            exons.append([int(a) - 1, int(b)])
+        if not exons:
+            raise ValueError(f"the transcript {said.get('name')!r} needs exons: [[start, end], …] "
+                             "(the genome's own positions, one-based, both ends in)")
+        exons.sort()
+        way = str(said.get("strand") or "+")
+        if way not in ("+", "-", "1", "-1", 1, -1):
+            raise ValueError(f"the strand of {said.get('name')!r} is + or -")
+        coding = said.get("coding")
+        cds = []
+        if coding is not None:
+            c0, c1 = (coding["start"], coding["end"]) if isinstance(coding, dict) else coding
+            c0, c1 = sorted((int(c0) - 1, int(c1)))
+            cds = [[max(a, c0), min(b, c1)] for a, b in exons if b > c0 and a < c1]
+        name = str(said.get("name") or said.get("label") or "").strip()
+        if not name:
+            raise ValueError("a transcript of the view's own needs a name, as it is to be drawn")
+        return cls(name=name, chrom=str(said["chrom"]), start=exons[0][0], end=exons[-1][1],
+                   strand=-1 if str(way) in ("-", "-1") else 1, exons=exons, cds=cds,
+                   gene=str(said.get("gene") or ""), own=True)
+
+    @classmethod
+    def from_gtf(cls, path: str | Path, names: list[str] | None = None) -> list[Transcript]:
+        """Every transcript of a GTF of one's own (a model of the mRNAs from reads, StringTie's
+        or IsoQuant's output), or those it names; drawn beside the genome's genes."""
+        from .genes import Annotation
+
+        annotation = Annotation.from_gtf(path)
+        if names:
+            found = [annotation.transcript(n) for n in names]
+            rows = [r for r in found if r is not None]
+            if len(rows) < len(names):
+                missing = [n for n, r in zip(names, found, strict=True) if r is None]
+                raise ValueError(f"{Path(path).name} holds no transcript {', '.join(missing)}")
+        else:
+            rows = annotation.every()
+            if len(rows) > MAX_FROM_GTF:
+                raise ValueError(f"{Path(path).name} holds {len(rows):,} transcripts: name the ones "
+                                 f"to draw (names: […]), {MAX_FROM_GTF} at most")
+        made = [cls.of_row(r) for r in rows]
+        for t in made:
+            t.own = True  # a GTF of one's own: not what the genome says
+        return made
+
+
+def read_transcripts(said, genes=None, gtf=None) -> list[Transcript]:
+    """The transcripts a view's file names, in the order they are given::
+
+        transcripts:
+          - Cdh5-201                      # of the genome's own genes, drawn in full
+          - Cdh5-202
+          - name: Cdh5 KC (reads)         # an mRNA of the view's own
+            chrom: chr8
+            strand: +
+            exons: [[104837939, 104838146], [104839512, 104839734]]
+            coding: [104839531, 104869630]
+          - gtf: assembled.gtf            # every transcript of a GTF of one's own
+            names: [MSTRG.42.3]           # or only these
+
+    ``genes`` is the genome's annotation, in which a named transcript is looked up; ``gtf`` says
+    how a ``gtf:`` entry is read (a host's: its data id to a list of transcripts), without one it
+    is a file beside the view."""
+    out: list[Transcript] = []
+    for item in said or []:
+        if isinstance(item, str):
+            row = genes.transcript(item) if genes is not None else None
+            if row is None:
+                known = " (the genome's genes are not on this server yet)" if genes is None else ""
+                raise ValueError(f"the genome knows no transcript {item!r}{known}: name one of its "
+                                 "own (Cdh5-202), or say the exons of an mRNA of your own")
+            out.append(Transcript.of_row(row))
+        elif isinstance(item, dict) and item.get("gtf"):
+            names = [str(n) for n in (item.get("names") or [])]
+            found = gtf(str(item["gtf"]), names) if gtf is not None else Transcript.from_gtf(
+                item["gtf"], names)
+            out += list(found)
+        elif isinstance(item, dict):
+            out.append(Transcript.of_said(item))
+        else:
+            raise ValueError("a transcript is a name of the genome's own (Cdh5-202), an mRNA of "
+                             "your own ({name, chrom, strand, exons}), or {gtf: …}")
+    return out
+
+
 class Boxes:
     """Stretches of the genome with a few words each (peaks, elements, anything with a start
     and an end): what a track of the kind ``boxes`` draws. Kept in memory, by chromosome."""
@@ -235,6 +368,9 @@ class Project:
     #: named regions (an enhancer, a promoter): said once, drawn with their name in every figure,
     #: and what a figure may name instead of positions: name -> {chrom, start, end, label}
     regions: dict = field(default_factory=dict)
+    #: the mRNAs the view draws in the gene row beside the genome's genes, or in the place of a
+    #: gene's canonical transcript (``read_transcripts``)
+    transcripts: list = field(default_factory=list)
 
     @classmethod
     def from_file(cls, path: str | Path) -> Project:
@@ -297,9 +433,12 @@ class Project:
                                 draw=t.get("draw"), full_at=t.get("full_at")))
         name = spec.get("genome") or (tracks[0].store.genome if tracks else "")
         marks = [{**m, "start": int(m["start"]) - 1} for m in spec.get("annotations") or []]
-        return cls(spec.get("title") or path.stem, Genome.from_folder(genome) if genome else Genome(name), tracks,
+        opened = Genome.from_folder(genome) if genome else Genome(name)
+        return cls(spec.get("title") or path.stem, opened, tracks,
                    {"gene": spec["gene"]} if spec.get("gene") else {}, [], marks, dict(spec.get("figures") or {}),
-                   read_regions(spec.get("regions")))
+                   read_regions(spec.get("regions")),
+                   read_transcripts(spec.get("transcripts"), opened.genes,
+                                    lambda f, names: Transcript.from_gtf(path.parent / f, names)))
 
     @classmethod
     def of_store(cls, store: str | Path, genome: str | Path | None = None, title: str | None = None) -> Project:

@@ -10,9 +10,9 @@ motifs) and tracks, the first kind being a model's accessibility per group of ce
 from .fasta import Fasta
 from .genes import Annotation
 from .motifs import Motif, read_meme, scan
-from .project import Boxes, Genome, PerBase, Project, Track
+from .project import Boxes, Genome, PerBase, Project, Track, Transcript, read_transcripts
 from .store import AccessibilityStore
 from .twobit import TwoBit
 from .view import View
 
-__all__ = ["AccessibilityStore", "Annotation", "Boxes", "Fasta", "Genome", "Motif", "PerBase", "Project", "Track", "TwoBit", "View", "read_meme", "scan"]
+__all__ = ["AccessibilityStore", "Annotation", "Boxes", "Fasta", "Genome", "Motif", "PerBase", "Project", "Track", "Transcript", "TwoBit", "View", "read_meme", "read_transcripts", "scan"]

@@ -266,6 +266,12 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         tracks.append(about)
 
     genes = []
+    # the mRNAs the view draws itself: some of the genome's own (in the place of a gene's
+    # canonical transcript) and ones of its own, beside them
+    said_of: dict[str, list] = {}
+    for t_ in project.transcripts:
+        if t_.gene and not t_.own:
+            said_of.setdefault(t_.gene, []).append(t_)
     if project.genome.genes is not None:
         reach = (cb - ca) * pad
         g0, g1 = (tss + ca - reach, tss + cb + reach) if strand == 1 else (tss - cb - reach, tss - ca + reach)
@@ -278,6 +284,8 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                 if not t_["canonical"]:
                     others.setdefault(t_["gene_id"], set()).add(t_["start"] if t_["strand"] == 1 else t_["end"])
         for g in found:
+            if g["name"] in said_of:  # the view says which of its transcripts are drawn
+                continue
             a, b = sorted((rel(g["start"]), rel(g["end"])))
             own = g["start"] if g["strand"] == 1 else g["end"]
             genes.append({"name": g["name"], "a": a, "b": b, "forward": g["strand"] * strand == 1,
@@ -286,6 +294,21 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                           # the part of its exons that is read into protein (none: not a coding gene)
                           "cds": [sorted((rel(c0), rel(c1))) for c0, c1 in g["cds"]],
                           "starts": sorted(rel(s) for s in others.get(g["gene_id"], ()) if abs(s - own) > 5)[:40]})
+    bare = str(chrom).removeprefix("chr")
+    for t_ in project.transcripts:
+        if str(t_.chrom).removeprefix("chr") != bare:
+            continue
+        a, b = sorted((rel(t_.start), rel(t_.end)))
+        # the first named transcript of the gene opened stands for it: its landmarks are named
+        # without its name before them, as the gene's were
+        stands = (not t_.own and t_.gene == where["gene"]["name"]
+                  and t_ is said_of.get(t_.gene, [None])[0])
+        genes.append({"name": t_.name, "a": a, "b": b, "forward": t_.strand * strand == 1,
+                      # said: one the view draws itself (drawn before the genes around it);
+                      # own: an mRNA of its own, not what the genome's genes say
+                      "opened": stands, "said": True, "own": t_.own,
+                      "exons": [sorted((rel(e0), rel(e1))) for e0, e1 in t_.exons],
+                      "cds": [sorted((rel(c0), rel(c1))) for c0, c1 in t_.cds], "starts": []})
     # where each track's model put the gene's start, when that is not where the genome's genes put it
     labels = {t.id: t.label for t in project.tracks}
     starts = [{"at": rel(int(r["tss"])), "label": labels.get(r["track"], "")} for r in where.get("tracks", [])
@@ -416,8 +439,14 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                 found_pieces.append(sorted(found))
             if any(found_pieces):
                 on_pieces.append({"label": t.label, "found": found_pieces})
-        # what the bases are in the gene opened: 5' UTR, coding, intron, 3' UTR (its canonical transcript)
-        opened = project.genome.genes.gene(where["gene"]["name"]) if project.genome.genes is not None else None
+        # what the bases are in the gene opened: 5' UTR, coding, intron, 3' UTR. Of its canonical
+        # transcript, or, where the view names transcripts of it, of the first one it names
+        for_gene = next((t_ for t_ in project.transcripts
+                         if t_.gene == where["gene"]["name"] and t_.exons), None)
+        opened = ({"chrom": for_gene.chrom, "start": for_gene.start, "end": for_gene.end,
+                   "strand": for_gene.strand, "exons": for_gene.exons, "cds": for_gene.cds} if for_gene
+                  else project.genome.genes.gene(where["gene"]["name"])
+                  if project.genome.genes is not None else None)
         if opened is not None and str(opened["chrom"]).removeprefix("chr") == str(chrom).removeprefix("chr"):
             exons, cds = opened["exons"], opened["cds"]
             first, last = (min(c[0] for c in cds), max(c[1] for c in cds)) if cds else (None, None)

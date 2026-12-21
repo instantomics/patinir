@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from . import predictions
-from .project import Boxes, Genome, Project, Track
+from .project import Boxes, Genome, Project, Track, read_transcripts
 from .store import AccessibilityStore
 
 SUFFIX = ".chromatin.yaml"
@@ -51,6 +51,9 @@ class View:
         self.marks: list[dict] = []
         self.figures: dict[str, dict] = {}
         self.regions: dict[str, dict] = {}
+        #: the mRNAs drawn in the gene row beside the genome's genes: a name of the genome's own
+        #: (``show_transcripts``) or one said here (``add_transcript``)
+        self.transcripts: list = []
         self._made: tempfile.TemporaryDirectory | None = None
 
     @classmethod
@@ -203,6 +206,41 @@ class View:
         self.marks = [] if label is None else [m for m in self.marks if m["label"] != label]
         return self
 
+    def show_transcripts(self, *names: str) -> View:
+        """Draw these transcripts of the genome's own genes in full, each on a line of its own
+        with its name (``view.show_transcripts("Cdh5-201", "Cdh5-202")``), instead of the gene's
+        canonical one alone: for a gene whose promoters are used by different cells. They are
+        looked up in the genome's genes, so the view needs them (``genes=`` or a host's)."""
+        self.transcripts += [str(n) for n in names]
+        return self
+
+    def add_transcript(self, name: str, *, chrom: str, strand: int | str, exons: list,
+                       coding: tuple[int, int] | None = None, gene: str = "") -> View:
+        """An mRNA of your own in the gene row, beside the genome's genes: one a GTF of the lab's
+        says, or that reads show and the genome's annotation has wrong or not at all. ``exons``:
+        (start, end) in the genome's own positions, one-based, both ends in; ``coding``: from the
+        first base of the start codon through the last of the stop, taken over the exons (none: an
+        mRNA that makes no protein). Its name is drawn as given, upright: it is no gene's name."""
+        self.transcripts.append({"name": name, "chrom": chrom, "strand": strand,
+                                 "exons": [[int(a), int(b)] for a, b in exons],
+                                 **({"coding": [int(coding[0]), int(coding[1])]} if coding else {}),
+                                 **({"gene": gene} if gene else {})})
+        return self
+
+    def add_transcripts_from_gtf(self, path: str | Path, names: list[str] | None = None) -> View:
+        """Every transcript of a GTF of your own (or those it names), drawn beside the genome's
+        genes. The GTF is read now, so the view carries the transcripts themselves and its file
+        does not need it."""
+        from .project import Transcript
+
+        for t in Transcript.from_gtf(path, names):
+            self.transcripts.append({
+                "name": t.name, "chrom": t.chrom, "strand": "+" if t.strand == 1 else "-",
+                "exons": [[a + 1, b] for a, b in t.exons],
+                **({"coding": [min(c[0] for c in t.cds) + 1, max(c[1] for c in t.cds)]} if t.cds else {}),
+                **({"gene": t.gene} if t.gene else {})})
+        return self
+
     # --- what is made of it -------------------------------------------------------------------
 
     def _window(self, start: int, n: int, step: int) -> tuple[int, int]:
@@ -245,7 +283,8 @@ class View:
 
                 genome.genes = Annotation.load(self.genes)
         marks = [{**m, "start": m["start"] - 1} for m in self.marks]
-        return Project(self.title, genome, tracks, {"gene": self.gene}, [], marks, dict(self.figures), dict(self.regions))
+        return Project(self.title, genome, tracks, {"gene": self.gene}, [], marks, dict(self.figures),
+                       dict(self.regions), read_transcripts(self.transcripts, genome.genes))
 
     def picture(self, path: str | Path | None = None, **how) -> bytes:
         """The view as a PNG (``picture.draw`` says what ``how`` may be: ``view=(from, to)`` …);
@@ -295,6 +334,9 @@ class View:
         if self.marks:
             lines.append("annotations:")
             lines += [f"- {json.dumps(m, ensure_ascii=False)}" for m in self.marks]
+        if self.transcripts:
+            lines.append("transcripts:")
+            lines += [f"- {json.dumps(t, ensure_ascii=False)}" for t in self.transcripts]
         if self.regions:
             lines.append("regions:")
             for called, r in self.regions.items():

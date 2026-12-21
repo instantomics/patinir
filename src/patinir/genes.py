@@ -30,6 +30,7 @@ class Annotation:
         canonical = np.nonzero(columns["canonical"])[0]
         self._names = sorted((columns["gene_name"][i].decode().lower(), int(i)) for i in canonical)
         self._ids = {columns["gene_id"][i].decode(): int(i) for i in canonical}
+        self._by_transcript: dict[str, int] | None = None
 
     # ---- making and keeping one --------------------------------------------------------
     @classmethod
@@ -56,6 +57,8 @@ class Annotation:
                         gene_id=a.get("gene_id", ""), gene_name=a.get("gene_name") or a.get("gene_id", ""),
                         biotype=a.get("gene_biotype") or a.get("gene_type", ""),
                         canonical="Ensembl_canonical" in c[8],
+                        # what people call the transcript (Ensembl's "Cdh5-202"), to name one
+                        transcript_name=a.get("transcript_name") or tid,
                     )
                 else:
                     row["exons" if c[2] == "exon" else "cds"].append((int(c[3]) - 1, int(c[4])))
@@ -86,6 +89,7 @@ class Annotation:
             "strand": np.array([rows[t]["strand"] for t in order], dtype=np.int8),
             "canonical": np.array([rows[t]["canonical"] for t in order], dtype=bool),
             "transcript_id": np.array([t.encode() for t in order]),
+            "transcript_name": text("transcript_name"),
             "gene_id": text("gene_id"), "gene_name": text("gene_name"), "biotype": text("biotype"),
             "exons": np.array(exons, dtype=np.int64).reshape(-1, 2), "exon_at": np.array(exon_at, dtype=np.int64),
             "cds": np.array(cds, dtype=np.int64).reshape(-1, 2), "cds_at": np.array(cds_at, dtype=np.int64),
@@ -108,6 +112,9 @@ class Annotation:
         c = self._c
         return {
             "id": c["transcript_id"][i].decode(), "gene_id": c["gene_id"][i].decode(),
+            # what people call this transcript ("Cdh5-202"); the id, in a file that says no name
+            "transcript": (c["transcript_name"][i].decode() if "transcript_name" in c
+                           else c["transcript_id"][i].decode()),
             "name": c["gene_name"][i].decode(), "biotype": c["biotype"][i].decode(),
             "chrom": self.chromosomes[c["chrom"][i]], "start": int(c["start"][i]), "end": int(c["end"][i]),
             "strand": int(c["strand"][i]), "canonical": bool(c["canonical"][i]),
@@ -139,6 +146,43 @@ class Annotation:
         row = self._row(i)
         row["tss"] = row["start"] if row["strand"] == 1 else row["end"]
         return row
+
+    def every(self) -> list[dict]:
+        """Every transcript it holds, as they lie: for a GTF of one's own, read whole."""
+        return [self._row(i) for i in range(len(self))]
+
+    def transcript(self, name: str) -> dict | None:
+        """One transcript by what people call it (``Cdh5-202``, any case) or by its id, with
+        ``tss``: for a view that draws some of a gene's transcripts instead of its canonical one.
+        A file that names no transcripts (``transcript_name``) knows them by their ids only."""
+        if self._by_transcript is None:
+            c = self._c
+            by: dict[str, int] = {}
+            for key in ("transcript_id", "transcript_name"):
+                if key in c:
+                    for i, text in enumerate(c[key]):
+                        by.setdefault(text.decode().lower(), i)
+            self._by_transcript = by
+        i = self._by_transcript.get(name.strip().lower())
+        if i is None:
+            return None
+        row = self._row(i)
+        row["tss"] = row["start"] if row["strand"] == 1 else row["end"]
+        return row
+
+    def transcripts_of(self, name: str) -> list[dict]:
+        """Every transcript of a gene (by its name or id), the canonical one first, then as they
+        lie: what a view can name instead of showing the canonical one alone."""
+        found = self.gene(name)
+        if found is None:
+            return []
+        c = self._c
+        a, b = self._range[self.chromosomes[int(c["chrom"][self._ids[found["gene_id"]]])]]
+        gene_id = found["gene_id"].encode()
+        rows = [self._row(a + int(i)) for i in np.nonzero(c["gene_id"][a:b] == gene_id)[0]]
+        for row in rows:
+            row["tss"] = row["start"] if row["strand"] == 1 else row["end"]
+        return sorted(rows, key=lambda r: (not r["canonical"], r["start"]))
 
     def search(self, text: str, limit: int = 20) -> list[dict]:
         """Genes whose name starts with the text, then those that hold it."""
