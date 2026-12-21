@@ -444,7 +444,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   // are what the drawing is about, the genes around them fill the lanes that are left
   const saidGenes = m.genes.filter((g) => g.said).length;
   const order = (g: Gene) => Number(g.opened) * 2 + Number(!!g.said);
-  const first = [...m.genes].sort((u, w) => order(w) - order(u) || w.b - w.a - (u.b - u.a));
+  const first = [...m.genes].sort((u, w) => order(w) - order(u) || (u.said ? 0 : w.b - w.a - (u.b - u.a)));
   for (const g of first.slice(0, 60)) {
     const q0 = Math.max(G, cx(g.a));
     const q1 = Math.min(W - 1, cx(g.b));
@@ -988,12 +988,13 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       }
     });
     // which line under the ruler is which mRNA, in the column of names
-    stack.forEach((g, i) => {
-      if (!P.some((p) => g.b >= p.a && g.a <= p.b)) return;
+    const primary = first.find((g) => g.said && g.opened);
+    for (const g of primary ? [primary, ...stack] : stack) {
+      if (!P.some((p) => g.b >= p.a && g.a <= p.b)) continue;
       let text = g.name;
       while (text.length > 4 && pen.width(text, f_small) > G - 10) text = `${text.slice(0, -2).trimEnd()}…`;
-      T(0, yl + (i + 1) * LINE - 7, text, f_small, INK3);
-    });
+      T(0, yl + stackOf(g) * LINE - 7, text, f_small, g.opened ? INK : INK2);
+    }
     rows.push({ track: "genes", what: "genes", top: cutY - 2, bottom: cutBottom });
   }
 

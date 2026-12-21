@@ -16,9 +16,42 @@ from typing import Any
 
 import numpy as np
 
-from .project import Project
+from .project import Project, Transcript
 
 COMPLEMENT = str.maketrans("ACGT", "TGCA")
+
+
+def _transcript_parts(t: Transcript, pieces: list[dict], strand: int) -> list[list]:
+    """Runs of equal annotation in display order. UTR polarity follows the transcript."""
+    first = min((a for a, _ in t.cds), default=None)
+    last = max((b for _, b in t.cds), default=None)
+
+    def part(pos: int) -> str:
+        if not t.start <= pos < t.end:
+            return ""
+        if not any(a <= pos < b for a, b in t.exons):
+            return "intron"
+        if first is None or last is None:
+            return "exon (no protein)"
+        if any(a <= pos < b for a, b in t.cds):
+            return "coding"
+        before = pos < first if t.strand == 1 else pos >= last
+        return "5′ UTR" if before else "3′ UTR"
+
+    out = []
+    for q in pieces:
+        positions = range(q["start"], q["end"])
+        runs = []
+        for i, pos in enumerate(positions if strand == 1 else reversed(positions)):
+            kind = part(pos)
+            if not kind:
+                continue
+            if runs and runs[-1][1] == i - 1 and runs[-1][2] == kind:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i, kind])
+        out.append(runs)
+    return out
 
 
 def _spans(value) -> list[tuple[float, float]]:
@@ -272,10 +305,10 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     for t_ in project.transcripts:
         if t_.gene and not t_.own:
             said_of.setdefault(t_.gene, []).append(t_)
-    # which of them stands for the gene opened: the first the view names of it, its own or the
-    # genome's. It is drawn as the gene was, its landmarks are named without its name before
-    # them, and a piece of bases says what they are in it
-    stands_for = next((t_ for t_ in project.transcripts if t_.gene == where["gene"]["name"]), None)
+    bare = str(chrom).removeprefix("chr")
+    selected = [t for t in project.transcripts if t.gene == where["gene"]["name"]
+                and str(t.chrom).removeprefix("chr") == bare]
+    stands_for = selected[0] if selected else None
     if project.genome.genes is not None:
         reach = (cb - ca) * pad
         g0, g1 = (tss + ca - reach, tss + cb + reach) if strand == 1 else (tss - cb - reach, tss - ca + reach)
@@ -298,7 +331,6 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                           # the part of its exons that is read into protein (none: not a coding gene)
                           "cds": [sorted((rel(c0), rel(c1))) for c0, c1 in g["cds"]],
                           "starts": sorted(rel(s) for s in others.get(g["gene_id"], ()) if abs(s - own) > 5)[:40]})
-    bare = str(chrom).removeprefix("chr")
     for t_ in project.transcripts:
         if str(t_.chrom).removeprefix("chr") != bare:
             continue
@@ -439,45 +471,19 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                 found_pieces.append(sorted(found))
             if any(found_pieces):
                 on_pieces.append({"label": t.label, "found": found_pieces})
-        # what the bases are in the gene opened: 5' UTR, coding, intron, 3' UTR. Of its canonical
-        # transcript, or, where the view names transcripts of it, of the first one it names
-        for_gene = stands_for if stands_for is not None and stands_for.exons else None
-        opened = ({"name": where["gene"]["name"], "chrom": for_gene.chrom, "start": for_gene.start,
-                   "end": for_gene.end, "strand": for_gene.strand, "exons": for_gene.exons,
-                   "cds": for_gene.cds} if for_gene
-                  else project.genome.genes.gene(where["gene"]["name"])
-                  if project.genome.genes is not None else None)
-        if opened is not None and str(opened["chrom"]).removeprefix("chr") == str(chrom).removeprefix("chr"):
-            exons, cds = opened["exons"], opened["cds"]
-            first, last = (min(c[0] for c in cds), max(c[1] for c in cds)) if cds else (None, None)
-
-            def part(position: int) -> str:
-                if not opened["start"] <= position < opened["end"]:
-                    return ""
-                if not any(e0 <= position < e1 for e0, e1 in exons):
-                    return "intron"
-                if first is None:
-                    return "exon (no protein)"
-                if any(c0 <= position < c1 for c0, c1 in cds):
-                    return "coding"
-                before = position < first if opened["strand"] == 1 else position >= last
-                return "5′ UTR" if before else "3′ UTR"
-
-            in_gene = []
-            for q in pieces:
-                n = q["to"] - q["from"]
-                kinds = [part(q["start"] + i if strand == 1 else q["end"] - 1 - i) for i in range(n)]
-                runs, i = [], 0
-                while i < n:
-                    j = i
-                    while j + 1 < n and kinds[j + 1] == kinds[i]:
-                        j += 1
-                    if kinds[i]:
-                        runs.append([i, j, kinds[i]])
-                    i = j + 1
-                in_gene.append(runs)
-            if any(in_gene):
-                on_pieces.insert(0, {"label": f"In {opened['name']}", "found": in_gene})
+        # Classify the same DNA separately for each transcript. The first transcript
+        # controls the ruler only. Keep the canonical row for views without a selection.
+        annotations = [(t.name, t) for t in selected if t.exons]
+        if not annotations and project.genome.genes is not None:
+            canonical = project.genome.genes.gene(where["gene"]["name"])
+            if canonical and str(canonical["chrom"]).removeprefix("chr") == bare:
+                annotations.append((f"In {canonical['name']}", Transcript.of_row(canonical)))
+        rows_on_dna = []
+        for label, transcript in annotations:
+            found = _transcript_parts(transcript, pieces, strand)
+            if any(found):
+                rows_on_dna.append({"label": label, "found": found})
+        on_pieces[:0] = rows_on_dna
 
     return {"gene": where["gene"]["name"], "chrom": chrom, "tss": tss, "strand": strand, "genome": project.genome.name,
             "window": list(window), "context": [ca, cb], "opens": opens, "joined": joined, "sites": site_rows,

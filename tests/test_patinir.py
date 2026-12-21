@@ -222,9 +222,14 @@ def test_two_mrnas_of_a_gene_are_drawn_apart(tmp_path):
 
     view = View("Abc1", chrom="chr1", tss=1000, strand=1, genome="tiny", genes=folder)
     view.add_track("Accessibility", np.zeros((1, 3000), dtype=np.float32), groups=["Control"], start=500)
+    def labels():
+        piece = model(view.project(), "Abc1", view=(400, 900), dna=(500, 540), bins=600)
+        return [(row["label"], row["found"][0]) for row in piece["on_pieces"]]
+
+    assert labels() == [("In Abc1", [[0, 39, "intron"]])]
     view.show_transcripts("Abc1-201", "Abc1-202")
     # what the reads say: the second promoter's exon, spliced into the first one's last exon
-    view.add_transcript("Abc1 KC (reads)", chrom="chr1", strand="+",
+    view.add_transcript("Abc1 KC (reads)", gene="Abc1", chrom="chr1", strand="+",
                         exons=[(1501, 1800), (2001, 3000)], coding=(2001, 2900))
     drawn = model(view.project(), "Abc1", view=(0, 2000), bins=600)["genes"]
     # the gene's canonical transcript is not drawn twice: the named ones stand in its place
@@ -234,10 +239,14 @@ def test_two_mrnas_of_a_gene_are_drawn_apart(tmp_path):
     assert drawn[1]["a"] == 500 and drawn[1]["b"] == 800          # where the annotation breaks off
     assert drawn[2]["exons"] == [[500, 800], [1000, 2000]] and drawn[2]["cds"] == [[1000, 1900]]
 
-    # a piece of bases says what they are in the mRNA that stands for the gene, not in another
-    piece = model(view.project(), "Abc1", view=(400, 900), dna=(500, 540), bins=600)
-    assert piece["on_pieces"][0]["label"] == "In Abc1"
-    assert [found[2] for found in piece["on_pieces"][0]["found"][0]] == ["intron"]
+    # Reordering the same transcripts only reorders their annotations.
+    expected = [("Abc1-201", [[0, 39, "intron"]]),
+                ("Abc1-202", [[0, 39, "exon (no protein)"]]),
+                ("Abc1 KC (reads)", [[0, 39, "5′ UTR"]])]
+    assert labels() == expected
+    view.transcripts.reverse()
+    assert labels() == expected[::-1]
+    view.transcripts.reverse()
 
     saved = view.save("abc1 mrnas", tmp_path)
     again = Project.from_view(saved, genome=folder)

@@ -129,7 +129,7 @@ which transcripts to draw, each on a line of its own with its name:
 
 ```python
 view.show_transcripts("Cdh5-201", "Cdh5-202")       # of the genome's own genes, both in full
-view.add_transcript("Cdh5 KC (reads)", chrom="chr8", strand="+",   # an mRNA of your own
+view.add_transcript("Cdh5 KC (reads)", gene="Cdh5", chrom="chr8", strand="+",   # an mRNA of your own
                     exons=[(104837939, 104838146), (104839512, 104839734)],
                     coding=(104839531, 104869630))  # the start codon through the stop
 view.add_transcripts_from_gtf("assembled.gtf", ["MSTRG.42.3"])     # or from a GTF of your own
@@ -142,6 +142,7 @@ transcripts:
   - Cdh5-201                                 # a transcript of the genome's, by its name or id
   - Cdh5-202
   - name: Cdh5 KC (reads)                    # an mRNA of your own, drawn beside them
+    gene: Cdh5
     chrom: chr8
     strand: +
     exons: [[104837939, 104838146], [104839512, 104839734]]
@@ -150,11 +151,11 @@ transcripts:
     names: [MSTRG.42.3]                      # or only these
 ```
 
-Naming any transcript of a gene puts those in the place of its canonical one, so nothing is
-drawn twice; the first of them stands for the gene (its landmarks are named without its name
-before them, and the row under a piece of bases says what they are in it). An mRNA of your own
-is drawn beside the genome's, its name upright: it is no gene's name. In a zoom each lies on a
-line of its own, named in the column of names, so two first exons are read apart.
+The named reference transcripts replace the default canonical transcript. The first transcript
+of the open gene supplies the landmarks on the ruler. Under the DNA, each overlapping transcript
+of that gene gets its own annotation row. The same bases can be intronic in one transcript and
+part of the 5′ UTR in another. Set `gene` on a custom model to include it in this comparison.
+With no transcript selected, the DNA row follows the canonical transcript.
 
 ## What it shows
 
