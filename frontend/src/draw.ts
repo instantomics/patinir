@@ -695,8 +695,16 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   T(0, ry - 17, "from the start", f_small, INK3);
 
   // genes: the transcript as a line, its exons as boxes, its name beside it
+  let named = false;  // a lane whose first name did not fit beside it says it in the names' column
   lanes.forEach((lane, li) => {
     const y = geneY + li * 17 + 8;
+    const first = lane[0];
+    if (first && !first.text && (first.g.said || first.g.opened)) {
+      let text = first.g.name;
+      while (text.length > 4 && pen.width(text, fontOf(first.g)) > G - 10) text = `${text.slice(0, -2).trimEnd()}…`;
+      T(0, y - 7, text, fontOf(first.g), first.g.opened ? INK : INK2);
+      named = named || li === 0;
+    }
     for (const { q0, q1, tx, text, g } of lane) {
       const colour = g.opened ? INK : INK3;
       pen.line([[q0, y], [q1, y]], colour, 1);
@@ -727,7 +735,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       }
     }
   });
-  if (lanes.length) T(0, geneY + 1, "Genes", f_small, INK3);
+  if (lanes.length && !named) T(0, geneY + 1, "Genes", f_small, INK3);
 
   /** the value at about half a row's height, at its right end */
   const scaleMark = (y: number, most: number, th = TH): void => {

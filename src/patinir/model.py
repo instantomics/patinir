@@ -272,6 +272,10 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     for t_ in project.transcripts:
         if t_.gene and not t_.own:
             said_of.setdefault(t_.gene, []).append(t_)
+    # which of them stands for the gene opened: the first the view names of it, its own or the
+    # genome's. It is drawn as the gene was, its landmarks are named without its name before
+    # them, and a piece of bases says what they are in it
+    stands_for = next((t_ for t_ in project.transcripts if t_.gene == where["gene"]["name"]), None)
     if project.genome.genes is not None:
         reach = (cb - ca) * pad
         g0, g1 = (tss + ca - reach, tss + cb + reach) if strand == 1 else (tss - cb - reach, tss - ca + reach)
@@ -289,7 +293,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
             a, b = sorted((rel(g["start"]), rel(g["end"])))
             own = g["start"] if g["strand"] == 1 else g["end"]
             genes.append({"name": g["name"], "a": a, "b": b, "forward": g["strand"] * strand == 1,
-                          "opened": g["name"] == where["gene"]["name"],
+                          "opened": g["name"] == where["gene"]["name"] and stands_for is None,
                           "exons": [sorted((rel(e0), rel(e1))) for e0, e1 in g["exons"]],
                           # the part of its exons that is read into protein (none: not a coding gene)
                           "cds": [sorted((rel(c0), rel(c1))) for c0, c1 in g["cds"]],
@@ -299,14 +303,10 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         if str(t_.chrom).removeprefix("chr") != bare:
             continue
         a, b = sorted((rel(t_.start), rel(t_.end)))
-        # the first named transcript of the gene opened stands for it: its landmarks are named
-        # without its name before them, as the gene's were
-        stands = (not t_.own and t_.gene == where["gene"]["name"]
-                  and t_ is said_of.get(t_.gene, [None])[0])
         genes.append({"name": t_.name, "a": a, "b": b, "forward": t_.strand * strand == 1,
                       # said: one the view draws itself (drawn before the genes around it);
                       # own: an mRNA of its own, not what the genome's genes say
-                      "opened": stands, "said": True, "own": t_.own,
+                      "opened": t_ is stands_for, "said": True, "own": t_.own,
                       "exons": [sorted((rel(e0), rel(e1))) for e0, e1 in t_.exons],
                       "cds": [sorted((rel(c0), rel(c1))) for c0, c1 in t_.cds], "starts": []})
     # where each track's model put the gene's start, when that is not where the genome's genes put it
@@ -441,10 +441,10 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
                 on_pieces.append({"label": t.label, "found": found_pieces})
         # what the bases are in the gene opened: 5' UTR, coding, intron, 3' UTR. Of its canonical
         # transcript, or, where the view names transcripts of it, of the first one it names
-        for_gene = next((t_ for t_ in project.transcripts
-                         if t_.gene == where["gene"]["name"] and t_.exons), None)
-        opened = ({"chrom": for_gene.chrom, "start": for_gene.start, "end": for_gene.end,
-                   "strand": for_gene.strand, "exons": for_gene.exons, "cds": for_gene.cds} if for_gene
+        for_gene = stands_for if stands_for is not None and stands_for.exons else None
+        opened = ({"name": where["gene"]["name"], "chrom": for_gene.chrom, "start": for_gene.start,
+                   "end": for_gene.end, "strand": for_gene.strand, "exons": for_gene.exons,
+                   "cds": for_gene.cds} if for_gene
                   else project.genome.genes.gene(where["gene"]["name"])
                   if project.genome.genes is not None else None)
         if opened is not None and str(opened["chrom"]).removeprefix("chr") == str(chrom).removeprefix("chr"):

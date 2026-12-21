@@ -212,13 +212,15 @@ def test_two_mrnas_of_a_gene_are_drawn_apart(tmp_path):
         'chr1\tx\ttranscript\t1501\t1800\t.\t+\t.\tgene_id "G1"; transcript_id "T2"; transcript_name "Abc1-202"; gene_name "Abc1"; gene_biotype "protein_coding";',
         'chr1\tx\texon\t1501\t1800\t.\t+\t.\tgene_id "G1"; transcript_id "T2";',
     ]
-    (tmp_path / "genes.gtf").write_text("\n".join(lines) + "\n")
-    genes = Annotation.from_gtf(tmp_path / "genes.gtf")
-    genes.save(tmp_path / "genes.npz")
+    folder = tmp_path / "genome"
+    folder.mkdir()
+    (folder / "genes.gtf").write_text("\n".join(lines) + "\n")
+    write_twobit(folder / "tiny.2bit", {"chr1": "ACGT" * 750})
+    genes = Annotation.from_gtf(folder / "genes.gtf")
     assert [t["transcript"] for t in genes.transcripts_of("Abc1")] == ["Abc1-201", "Abc1-202"]
     assert genes.transcript("abc1-202")["start"] == 1500 and genes.transcript("T2")["end"] == 1800
 
-    view = View("Abc1", chrom="chr1", tss=1000, strand=1, genome="tiny", genes=tmp_path / "genes.npz")
+    view = View("Abc1", chrom="chr1", tss=1000, strand=1, genome="tiny", genes=folder)
     view.add_track("Accessibility", np.zeros((1, 3000), dtype=np.float32), groups=["Control"], start=500)
     view.show_transcripts("Abc1-201", "Abc1-202")
     # what the reads say: the second promoter's exon, spliced into the first one's last exon
@@ -232,10 +234,15 @@ def test_two_mrnas_of_a_gene_are_drawn_apart(tmp_path):
     assert drawn[1]["a"] == 500 and drawn[1]["b"] == 800          # where the annotation breaks off
     assert drawn[2]["exons"] == [[500, 800], [1000, 2000]] and drawn[2]["cds"] == [[1000, 1900]]
 
+    # a piece of bases says what they are in the mRNA that stands for the gene, not in another
+    piece = model(view.project(), "Abc1", view=(400, 900), dna=(500, 540), bins=600)
+    assert piece["on_pieces"][0]["label"] == "In Abc1"
+    assert [found[2] for found in piece["on_pieces"][0]["found"][0]] == ["intron"]
+
     saved = view.save("abc1 mrnas", tmp_path)
-    again = Project.from_view(saved, genome=tmp_path)
+    again = Project.from_view(saved, genome=folder)
     assert [(t.name, t.own) for t in again.transcripts] == [
         ("Abc1-201", False), ("Abc1-202", False), ("Abc1 KC (reads)", True)]
     # a GTF of one's own brings its transcripts in, named as it names them
-    assert [t.name for t in patinir.Transcript.from_gtf(tmp_path / "genes.gtf", ["Abc1-202"])] == ["Abc1-202"]
+    assert [t.name for t in patinir.Transcript.from_gtf(folder / "genes.gtf", ["Abc1-202"])] == ["Abc1-202"]
 
