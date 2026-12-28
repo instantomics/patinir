@@ -222,6 +222,36 @@
         width: 31px;
       }
     }
+    #edit {width:auto;display:inline-flex;align-items:center;gap:6px;padding:0 10px;
+      color:#006e65;font-weight:600;background:#eff7f6;margin-left:10px}
+    #edit:hover,#edit:has(+ :popover-open){background:#d6efeb}
+    #editor {position:fixed;inset:48px 10px auto auto;margin:0;
+      width:min(340px,96vw);max-height:calc(100vh - 60px);padding:0;
+      border:1px solid #c8d9dc;border-radius:10px;color:inherit;
+      box-shadow:0 5px 22px #122e4729;overscroll-behavior:contain}
+    #editor button {width:auto;font-size:13px;font-weight:550;padding:0 9px}
+    #editor nav,#editor footer {display:flex;align-items:center;gap:3px;padding:8px;
+      position:sticky;background:white;z-index:2}
+    #editor nav {top:0;border-bottom:1px solid #dfe7ea}
+    #editor footer {bottom:0;justify-content:space-between;border-top:1px solid #dfe7ea}
+    #editor footer button:last-child {color:white;background:#00766f}
+    #editor section {padding:5px 12px}
+    #editor label,#editor .item {display:flex;align-items:center;gap:10px;min-height:32px}
+    #editor label {cursor:pointer;flex:1}
+    #editor .item:hover {background:#f3f8f8}
+    #editor input {accent-color:#00766f;width:15px;height:15px}
+    #editor small {margin-left:auto;color:#607587;font-variant-numeric:tabular-nums}
+    #editor .item button {font-size:12px;min-height:26px;height:auto}
+    #editor h4 {margin:8px 0 2px;color:#5a707d;font-size:12px}
+    @media(max-width:540px){#edit span {display:none}#edit {padding:0 5px;margin-left:0}}
+    @media(max-width:350px){.tools button {width:27px}}
+    #scaleChoice {border-color:#ccdadd;color:#244553;font-weight:550;padding:0 6px;margin-left:8px;max-width:145px}
+    #editor .actions {display:flex;justify-content:flex-end}
+    #editor .actions button {color:#006e65;font-size:12px}
+    #editor .item button:not([aria-pressed=true]) {color:#4b6273}
+    @media(max-width:700px) { #base {display:none} #state{font-size:0} #scaleChoice {width:118px;margin-left:0} }
+    @media(max-width:490px) { #scaleChoice {width:87px;font-size:12px;padding:0 2px} #choose {width:76px} .tools button {width:27px} #edit {padding:0 3px} }
+    @media(max-width:390px) { #scaleChoice {width:72px} #choose {width:61px} .tools button {width:25px} }
   </style>
   <main>
     <header>
@@ -253,6 +283,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6" /></svg>
         </button>
         <span id="state" role="status"></span>
+        <select id="scaleChoice" aria-label="Signal scale" title="Signal scale" hidden></select>
+        <button id="edit" title="Edit view" aria-label="Edit view" popovertarget="editor">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg><span>Edit</span>
+        </button>
         <button id="zoom" title="Enlarge" aria-label="Enlarge" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="10" cy="10" r="7" />
@@ -267,7 +301,14 @@
           </svg>
         </button>
       </div>
+      <aside id="editor" popover aria-label="Edit view">
+        <nav><button data-tab="elements">Elements</button><button data-tab="tracks">Tracks</button><button data-tab="genes">Genes</button></nav>
+        <section id="elements"></section><section id="tracks" hidden></section><section id="genes" hidden></section>
+        <footer><button id="reset">Reset view</button><button popovertarget="editor" popovertargetaction="hide">Done</button></footer>
+      </aside>
       <aside id="help" popover>
+        <p id="scaleHelp" hidden>Shared axes compare windows directly. Local axes show each window’s range above the curves. Symlog compresses larger signals. Percentages always use the original counts.</p>
+        <p><b>Edit</b> shows or hides columns, tracks and genes. Pin a gene to give its label priority. Hiding an element keeps shared genomic windows intact.</p>
         <p><b>Hover</b> to trace a base. <b>Click</b> to pin it or <b>drag</b> to select a range.</p>
         <p>
           Choose a motif and use the slider or arrow keys to step through bases. The bracket button selects
@@ -303,12 +344,14 @@ guide.id = "guide";
 svg.append(guide);
 // Soften the line across labels and PWM letters without moving its endpoints.
 function maskText() {
+  $("readable")?.parentElement.remove();
   let defs = document.createElementNS(svg.namespaceURI, "defs");
   const lines = [
     '<rect width="100%" height="100%" fill="white"/>',
     '<rect y="' + D.mask[0] + '" width="100%" height="' + D.mask[1] + '" fill="#464646"/>',
   ];
   for (const text of svg.querySelectorAll("text")) {
+    if (!text.getClientRects().length) continue;
     const b = text.getBBox(),
       m = svg.getScreenCTM().inverse().multiply(text.getScreenCTM());
     const pt = new DOMPoint(b.x, b.y).matrixTransform(m);
@@ -339,19 +382,20 @@ const clamp = (v, l, r) => Math.max(l, Math.min(r, v)),
 const root = { a: D.ctx[0], b: D.ctx[1], x: D.left, x2: D.right };
 const at = (r, p) => mix(r.x, r.x2, (p - r.a) / (r.b - r.a));
 const inside = (r, p) => r.a <= p && p < r.b;
-const levels = [
+function levelsForView(){return [
   [root],
   D.peaks,
   ...(D.profiles ? [D.details] : []),
   D.details.map((q) => ({ a: q.lo, b: q.hi, x: q.dx, x2: q.dx2 })),
-];
+];}
+let levels=levelsForView();
 const valid = new Uint32Array(D.phy.length + 1),
   sums = new Float64Array(D.phy.length + 1);
 D.phy.forEach((v, i) => {
   valid[i + 1] = valid[i] + Number(v != null);
   sums[i + 1] = sums[i] + (v ?? 0);
 });
-const rows = D.rows;
+let rows = D.rows;
 // Each fan maps the same anchor using the very same cubic as its two SVG edges.
 const parent = (k, i) => (k === 1 ? root : k === 2 ? D.peaks[D.details[i].panel] : D.details[i]);
 const fmt2 = (v) => (v == null ? "—" : v.toFixed(2));
@@ -509,14 +553,15 @@ function render() {
   const mark = document.createElement("mark");
   mark.textContent = D.seq[i];
   $("dna").replaceChildren(D.seq.slice(Math.max(0, i - 6), i), mark, D.seq.slice(i + 1, i + 7));
-  if (D.phy.length) {
+  if (D.phy.length && D.showScore!==false) {
     const i0 = lo - root.a,
       i1 = hi - root.a + 1,
       num = valid[i1] - valid[i0];
     $("score").textContent =
       (n > 1 ? "Mean " : "") + D.score + " " + fmt2(num ? (sums[i1] - sums[i0]) / num : null);
   }
-  if (q && q.counts) {
+  else $("score").textContent="";
+  if (q && q.counts && D.profiles) {
     const l = n > 1 ? lo : q.lo,
       h = n > 1 ? hi + 1 : q.hi;
     const totals = q.counts.map((c) => c.reduce((a, b) => a + b, 0)),
@@ -625,10 +670,11 @@ svg.addEventListener("pointercancel", () => {
   render();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("help").matches(":popover-open")) {
+  if (e.key === "Escape" && !document.querySelector(":popover-open")) {
     clearAll();
     return;
   }
+  if (e.target.closest("#editor")) return;
   if (e.target.matches("input,select") && !e.shiftKey) return;
   if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
     e.preventDefault();
@@ -636,5 +682,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 clearAll();
+__EDITOR__
 </script>
 </html>

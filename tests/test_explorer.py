@@ -89,3 +89,46 @@ def test_gene_lanes():
         assert rows["Target"] == rows["Far"] == 0
         assert rows["Antisense"] != rows["Target"]
         assert rows["Antisense"] != rows["Nearby"]
+
+
+def test_scale_choices():
+    import base64
+
+    import numpy as np
+
+    from patinir.explorer import _axis_fraction
+
+    def pack(numbers):
+        return base64.b64encode(np.array(numbers, dtype="<f4")).decode()
+
+    m = locus(1)
+    m["tracks"] = [
+        {
+            "id": "signal",
+            "groups": [{"id": "a"}, {"id": "b"}],
+            "panels": [{"at": pack([a, b]), "open": pack([0, 1, 1, 2]), "n": 2} for a, b in m["panels"]],
+        }
+    ]
+    row = {
+        "track": "signal",
+        "groups": ["a", "b"],
+        "title": "Signal",
+        "labels": ["A", "B"],
+        "scales": {
+            "Local": {"local": True, "limits": [2, 4]},
+            "Shared": {"limits": [4], "symlog": 0.5, "ticks": [1]},
+        },
+    }
+    fig = render(m, sequence="ACGT" * 35, comparisons=[row])
+    assert fig.layout["modes"] == ["Local", "Shared"]
+    assert 'data-variant="1"' in fig.html and 'data-variant="1"' not in fig.svg
+    assert "0–2" in fig.svg and "0–4" in fig.svg
+    assert _axis_fraction(1, 4) == 0.25
+    assert _axis_fraction(1, 4, 0.5) == pytest.approx(0.5)
+    assert _axis_fraction(-1, 4, 0.5) == pytest.approx(-0.5)
+    row["scales"]["Shared"]["symlog"] = 0
+    with pytest.raises(ValueError, match="symlog"):
+        render(m, sequence="ACGT" * 35, comparisons=[row])
+    row["scales"]["Shared"] = {"limits": [1]}
+    with pytest.raises(ValueError, match="Increase limit"):
+        render(m, sequence="ACGT" * 35, comparisons=[row])

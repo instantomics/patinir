@@ -319,3 +319,26 @@ Optional inputs to `render` include
 - `theme=dict(accent="#00766f", window_colors={1: "#654487"}, alternatives=0.28)`
   sets the default and per-panel colours and opacity of alternative PWM letters.
   Only use trusted HTML for optional `notes_html`.
+
+The HTML toolbar includes **Edit** for element columns, signal rows, motif
+tracks, guides and genes. Use `pinned_genes=["GeneA", "GeneB"]` to prioritise
+full labels. The remaining genes share available space. Filtering leaves the
+data and window boundaries intact, including windows shared by several elements.
+
+For switchable axes, replace the comparison's `limits` with an ordered
+`scales` mapping. Use the same choice names in each switchable comparison.
+The first choice is used in the SVG. For example, for two panels
+
+```python
+scales = {
+    "Local linear": dict(local=True, limits=[2, 6]),
+    "Shared linear": dict(limits=[6], ticks=[3]),
+    "Shared symlog": dict(limits=[6], symlog=0.2, ticks=[0.2, 1]),
+}
+```
+
+All limits and tick labels are in original units. The symlog transform is
+`sign(x) * log1p(abs(x) / c)`, with `c` supplied as `symlog`. Choose limits
+and constants in the analysis script. The viewer keeps them fixed when
+hiding tracks. A host may listen for `patinir-change` and dispatch
+`patinir-restore` with the saved `detail.state` as its detail.
