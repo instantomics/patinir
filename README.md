@@ -121,6 +121,35 @@ over each other in one row, each to its own top.
 whatever start each track's model took. So the same number of bases from the start is the same
 place in every view of that gene; a genome without genes takes the first track's own start.
 
+### Several peaks and DNA details in one figure
+
+Pass the ordered intervals in `views` and the sequence intervals in `dna`.
+A figure accepts up to 120 explicit views and 120 DNA intervals. Wide figures
+scroll horizontally in the viewer. Exports include all columns. If two views
+overlap, the DNA goes to the view with the greatest overlap, then the nearest
+centre. Each DNA interval needs 8–400 bases inside its view.
+
+Click a peak to move its nearest DNA detail. Shift-click to add another one.
+Each detail can be zoomed or closed independently. **Keep** saves the intervals.
+
+To set view widths from a signal, choose the rules in your analysis script.
+For example, with bin edges in base pairs and comparable profiles across conditions,
+
+```python
+from patinir import peak_extent
+
+left, right = peak_extent(
+    edges, profiles, (start, end), threshold=cutoff, max_gap=200
+)
+flank = max(1000, int((right - left) / 2))
+window = (left - flank, right + flank)
+```
+
+The helper keeps the original half-open interval and extends it along runs
+above the cutoff in any profile. It bridges gaps of up to 200 bp in this
+example. The script chooses the tracks, threshold, flanks and any boundaries
+between neighbouring windows. Use the same window for every condition.
+
 ### Two mRNAs of one gene, and an annotation of your own
 
 The gene row shows a gene's canonical transcript. Where that is not the mRNA you mean — a gene

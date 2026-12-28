@@ -160,7 +160,8 @@ def _said(project: Project, *, view: str = "", context: str = "", dna: str = "",
     views = _stretches("view", view)
     wide = _stretches("context", context)
     return {
-        "view": views[:6] or None, "context": wide[0] if wide else None, "dna": _stretches("dna", dna)[:6] or None,
+        "view": views or None, "context": wide[0] if wide else None,
+        "dna": [] if dna == "none" else (_stretches("dna", dna) or None),
         "overview": _named(project, "overview", overview, together=True) if overview.strip() else None,
         "show": (None if (found := _named(project, "show", show)) is True else found) if show.strip() else None,
         "effect": effect, "logos": [m.strip() for m in logos.split(",") if m.strip()][:6] or None,

@@ -221,8 +221,13 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
     if joined:
         spans, wide, pad = open_stretches(project, gene)[:120], [window], 0.0
     else:
-        spans = _spans(view)[:6] or [window]
+        spans = _spans(view) or [window]
         wide = _spans(context)
+    # Bound server-side work like the open-stretches mode, without losing
+    # part of a requested figure or changing what gets saved.
+    if len(spans) > 120 or len(dna or []) > 120:
+        raise ValueError(f"Requested {len(spans)} views and {len(dna or [])} DNA intervals. "
+                         "A figure supports up to 120 of each.")
     opens = bool(wide) or len(spans) > 1
     ca = min([s[0] for s in spans] + [s[0] for s in wide])
     cb = max([s[1] for s in spans] + [s[1] for s in wide])
@@ -391,10 +396,13 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
 
     # a piece of a view as its bases: the letters as the gene's strand reads them, what lies on them
     pieces: list[dict[str, Any]] = []
-    if project.genome.sequence is not None:
+    if project.genome.sequence is not None and spans:
         for s0, s1 in _spans(dna):
-            panel = next((i for i, (a, b) in enumerate(spans) if s0 < b and s1 > a), None)
-            if panel is None or any(q["panel"] == panel for q in pieces):
+            # A flank of another panel may also contain this motif. Prefer
+            # the largest overlap, breaking ties by proximity to the centre.
+            overlap, _, panel = max((min(s1, b) - max(s0, a), -abs(s0 + s1 - a - b), i)
+                                    for i, (a, b) in enumerate(spans))
+            if overlap <= 0:
                 continue
             d0, d1 = math.floor(max(spans[panel][0], s0)), math.ceil(min(spans[panel][1], s1))
             if not 8 <= d1 - d0 <= 400:

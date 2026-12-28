@@ -7,7 +7,7 @@
 // own (the drawing is tall: it has to scroll): a part is zoomed with its − and +, with Ctrl and the
 // wheel or a pinch, and moved by dragging or scrolling sideways.
 import { get, type Change, type Found, type MotifInfo, type ProjectInfo, type TrackInfo } from "./api";
-import { DARK, LIGHT, draw, read, type Layout, type Model, type Placed, type Span, type Stretch } from "./draw";
+import { DARK, LIGHT, draw, drawingWidth, read, type Layout, type Model, type Placed, type Span, type Stretch } from "./draw";
 import { canvasPen, lettersCss, pixelsUrl } from "./pens";
 import { svgPen } from "./svg";
 
@@ -102,6 +102,7 @@ function finder<T>(input: HTMLInputElement, menu: HTMLElement, find: (text: stri
 
 export function viewer(want: URLSearchParams, project: ProjectInfo): void {
   const stage = $("fig-stage");
+  const scroll = $("fig-scroll");
   const cv = $<HTMLCanvasElement>("fig-cv");
   const ctx = cv.getContext("2d")!;
   const pen = canvasPen(ctx);
@@ -140,6 +141,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
   };
   let views = first.views.map((v) => [...v] as Span);
   let context: Span | null = first.context ? [...first.context] : null;
+  let noDna = want.get("dna") === "none";
   let dna = first.dna.map((v) => [...v] as Span);
   /** a place given in the genome's own positions, until the server has counted it from the gene's start */
   let place1: string | null = null;
@@ -176,7 +178,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
       if (views.length) p.set("view", told(views));
       if (context) p.set("context", told([context]));
     }
-    if (dna.length) p.set("dna", told(dna));
+    if (dna.length || noDna) p.set("dna", dna.length ? told(dna) : "none");
     for (const [k, v] of Object.entries(kept)) p.set(k, v);
     const differs = (now: Record<string, string>, usual: (t: TrackInfo) => string) =>
       valued.filter((t) => now[t.id] !== usual(t)).map((t) => `${t.id}:${now[t.id]}`).join(";");
@@ -193,7 +195,10 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     const theme = document.documentElement.dataset.theme;
     return theme === "dark" || (theme !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
   };
-  const widthNow = () => Math.max(320, Math.round(stage.clientWidth));
+  const widthNow = () => {
+    const width = Math.max(320, Math.round(scroll.clientWidth));
+    return model ? drawingWidth(model, width) : width;
+  };
 
   // ---- open stretches side by side: the window along them -------------------------------------
   const total = () => (model?.joined ? model.panels.reduce((u, [a, b]) => u + (b - a), 0) : 0);
@@ -270,7 +275,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
       const ratio = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
       const raw = await get("model", {
         gene, figure: named, view: place1 ?? (open ? "" : told(views)), context: !open && context ? told([context]) : "",
-        dna: told(dna), ...kept, ref: packed(refs), draw: packed(draws), scale: packed(fulls), motifs: chosen.join(","),
+        dna: noDna && !dna.length ? "none" : told(dna), ...kept, ref: packed(refs), draw: packed(draws), scale: packed(fulls), motifs: chosen.join(","),
         open: open ? "true" : "false", bins: Math.round(Math.max(480, widthNow()) * (ratio >= 1.5 ? 2 : 1)), pad: 0.5,
       });
       if (mine !== asked) return;
@@ -317,6 +322,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
   const go = (name: string, at?: Span | string): void => {
     gene = name;
     named = "";
+    noDna = false;
     kept = {};
     open = false;
     views = Array.isArray(at) ? [at] : [];
@@ -337,7 +343,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
   const hit = (x: number, y: number): Hit | null => {
     if (!layout) return null;
     const inside = (b: Placed) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
-    for (const [i, p] of layout.pieces.entries()) if (inside(p)) return { kind: "piece", i, box: p };
+    for (const p of layout.pieces) if (inside(p)) return { kind: "piece", i: p.index, box: p };
     for (const [i, p] of layout.panels.entries()) if (inside(p)) return { kind: "panel", i, box: p };
     if (layout.context && !model?.joined && inside(layout.context)) return { kind: "context", i: 0, box: layout.context };
     return null;
@@ -345,7 +351,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
   /** the same part after a redraw */
   const again = (h: Hit): Hit | null => {
     if (!layout) return null;
-    const box = h.kind === "context" ? layout.context : h.kind === "panel" ? layout.panels[h.i] : layout.pieces[h.i];
+    const box = h.kind === "context" ? layout.context : h.kind === "panel" ? layout.panels[h.i] : layout.pieces.find(p => p.index === h.i);
     return box ? { ...h, box } : null;
   };
   const baseAt = (b: Placed, x: number) => b.from + ((x - b.left) / (b.right - b.left)) * (b.to - b.from);
@@ -417,6 +423,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
       zoom(h, Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.01), x);
       moved(90, reads(h));
     } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      if (scroll.scrollWidth > scroll.clientWidth) return;
       // sideways: along this part
       e.preventDefault();
       shift(h, e.deltaX * k);
@@ -454,6 +461,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
   $("fig-close").onclick = () => {
     if (over?.kind !== "piece") return;
     dna.splice(over.i, 1);
+    noDna = !dna.length;
     place(null);
     hereChips([]);
     void fetchModel();
@@ -538,11 +546,13 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     if (d.h.kind !== "panel" || !model.sequence) return;
     const { x } = at(e);
     const c = Math.round(baseAt(d.h.box, x));
-    const had = layout.pieces.findIndex((p) => p.panel === d.h.i);
-    const width = had >= 0 ? dna[had][1] - dna[had][0] : Math.max(30, Math.min(80, Math.round((d.h.box.right - d.h.box.left) / 14)));
+    // Shift-click adds another detail. A plain click moves the closest one.
+    const candidates = layout.pieces.filter(p => p.panel === d.h.i);
+    const distance = (p: Placed) => Math.abs(p.from + p.to - 2 * c);
+    const had = e.shiftKey ? -1 : (candidates.sort((a, b) => distance(a) - distance(b))[0]?.index ?? -1);
+    const width = had >= 0 ? dna[had][1] - dna[had][0] : Math.max(12, Math.min(80, Math.round((d.h.box.right - d.h.box.left) / 12)));
     const next: Span = [c - Math.floor(width / 2), c - Math.floor(width / 2) + width];
-    if (model.joined) dna = [next];  // one piece at a time among the open stretches
-    else if (had >= 0) dna[had] = next;
+    if (had >= 0) dna[had] = next;
     else dna.push(next);
     hereChips([]);
     void fetchModel();
@@ -570,12 +580,13 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     $("show-field").hidden = !!named || (!open && (views.length > 1 || !!first.context));
     $("hint").textContent = open
       ? "Only the stretches around the gene where some group is open, side by side; the bands over the genes show where each lies. Drag to move along them; zoom with − and +, with Ctrl and the wheel, or with a pinch. Click a place and its bases open below."
-      : "Each part is zoomed and moved on its own: the stretch above, each view and the bases. Drag a part to move it; zoom it with its − and +, with Ctrl and the wheel, or with a pinch. Click a place in a view and its bases open below.";
+      : "Each part is zoomed and moved on its own: the stretch above, each view and the bases. Drag a part to move it; zoom it with its − and +, with Ctrl and the wheel, or with a pinch. Click to see bases below or Shift-click to add a second sequence.";
     recents();
   }
   $("fig-reset").onclick = () => {
     gene = first.gene;
     named = first.named;
+    noDna = false;
     open = first.open;
     views = first.views.map((v) => [...v] as Span);
     context = first.context ? ([...first.context] as Span) : null;
@@ -626,7 +637,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     const label = (id: string) => m.tracks.find((t) => t.id === id)?.label ?? id;
     if (m.joined) {
       said.context = placeOf(m.window);
-      said.views = shownOf().slice(0, 6).map(placeOf);
+      said.views = shownOf().map(placeOf);
     } else {
       if (m.opens && context) said.context = placeOf(context);
       said.views = views.map(placeOf);
@@ -868,12 +879,12 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
   }
 
   if ("ResizeObserver" in window) {
-    let wide = stage.clientWidth;
+    let wide = scroll.clientWidth;
     new ResizeObserver(() => {
-      if (Math.abs(stage.clientWidth - wide) < 8) return;
-      wide = stage.clientWidth;
+      if (Math.abs(scroll.clientWidth - wide) < 8) return;
+      wide = scroll.clientWidth;
       moved(150);
-    }).observe(stage);
+    }).observe(scroll);
   }
   references();
   motifChips();

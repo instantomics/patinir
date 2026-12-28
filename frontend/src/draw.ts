@@ -93,7 +93,7 @@ export interface Model {
 export interface Placed { left: number; right: number; from: number; to: number; top: number; bottom: number }
 export interface Layout {
   width: number; height: number; gene: string; chrom: string; tss: number; strand: number;
-  panels: Placed[]; context: Placed | null; pieces: (Placed & { panel: number })[];
+  panels: Placed[]; context: Placed | null; pieces: (Placed & { panel: number; index: number })[];
   rows: { track: string; group?: string; what?: string; top: number; bottom: number }[];
 }
 export interface How {
@@ -303,17 +303,29 @@ const dist = (rel: number): string => {
   return `${rel > 0 ? "+" : "−"}${kb >= 1000 ? `${n(kb / 1000)} Mb` : `${n(kb)} kb`}`;
 };
 
+const PANEL_GAP = 14;
+const DNA_GAP = 8;
+
+// Give each detail enough room to read its ruler and a short motif. The
+// viewport scrolls, and an export uses the same full width as the canvas.
+export function drawingWidth(m: Model, width: number): number {
+  if (m.joined) return width;
+  const n = m.panels.length;
+  const extras = m.pieces.length - new Set(m.pieces.map(q => q.panel)).size;
+  return Math.max(width, 151 + n * 112 + (n - 1) * PANEL_GAP + extras * (112 + DNA_GAP));
+}
+
 /** Draw a place. Answers where its parts are (in the drawing's own units), for whoever points at it. */
 export function draw(pen: Pen, m: Model, how: How): Layout {
   const pal = how.palette ?? LIGHT;
   const S = Math.max(1, Math.round(how.dens ?? 2));
-  const W = how.width;
+  const W = drawingWidth(m, how.width);
   const G = W < 480 ? 96 : W < 620 ? 124 : 150;
   const total = W - G - 1;
-  const between = 14;
+  const between = PANEL_GAP;
   const spans = how.panels ?? m.panels;
   const [ca, cb] = how.context ?? m.context;
-  const each = Math.floor((total - (spans.length - 1) * between) / spans.length);
+
   /** a view: its stretch, where it is drawn, and which of the model's stretches holds it */
   interface P { a: number; b: number; x0: number; cols: number; of: number }
   const holds = (a: number, b: number): number => {
@@ -341,7 +353,23 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       x += cols + gap;
       return p;
     });
-  } else P = spans.map(([a, b], i) => ({ a, b, x0: G + i * (each + between), cols: each, of: holds(a, b) }));
+  } else {
+    // Split only the sequence row within a panel. Give panels with several
+    // sequences extra space if equal columns would make the details illegible.
+    const counts = spans.map(() => 0);
+    for (const q of m.pieces) counts[q.panel]++;
+    const available = total - (spans.length - 1) * between;
+    const minimum = counts.map(n => Math.max(1, n) * (112 + DNA_GAP) - DNA_GAP);
+    const spare = available - minimum.reduce((a, b) => a + b, 0);
+    const equal = Math.max(...minimum) * spans.length <= available;
+    let x = G;
+    P = spans.map(([a, b], i) => {
+      const cols = Math.floor(equal ? available / spans.length : minimum[i] + spare / spans.length);
+      const p = { a, b, x0: x, cols, of: i };
+      x += cols + between;
+      return p;
+    });
+  }
   const C: P = { a: ca, b: cb, x0: G, cols: total, of: 0 };
   const xp = (p: P, rel: number) => p.x0 + ((rel - p.a) / (p.b - p.a)) * p.cols;
   const INK = css(pal.ink);
@@ -614,7 +642,13 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
   /** the drawn view that shows a piece of bases (none when its view moved off it) */
   const viewOf = (q: Piece) => P.findIndex((p) => p.of === q.panel && q.from >= p.a - 0.5 && q.to <= p.b + 0.5);
   const pieces = m.pieces.filter((q) => viewOf(q) >= 0);
-  const pieceP = pieces.map((q) => P[viewOf(q)]);
+  const pieceP = pieces.map((q) => {
+    const parent = P[viewOf(q)];
+    const siblings = pieces.filter(other => other.panel === q.panel);
+    const gap = Math.min(DNA_GAP, parent.cols / (2 * siblings.length));
+    const cols = (parent.cols - gap * (siblings.length - 1)) / siblings.length;
+    return { parent, cols, x0: parent.x0 + siblings.indexOf(q) * (cols + gap) };
+  });
   const pieceY = height;
   const perBase = pieces.find((q) => q.values)?.values ?? null;
   const IH = 30;
@@ -1210,8 +1244,8 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       const p = pieceP[k];
       const n = q.to - q.from;
       const cw = wide[k];
-      const xa = xp(p, q.from);
-      const xb = Math.max(xp(p, q.to), xa + 2);
+      const xa = xp(p.parent, q.from);
+      const xb = Math.max(xp(p.parent, q.to), xa + 2);
       pen.rect(xa, top, xb - xa, pieceY - top, css(pal.ink, 0.06));
       fan(xa, xb, pieceY, p.x0, p.x0 + p.cols, pieceY + PFAN);
       const ticks = Math.max(2, Math.min(9, Math.floor(p.cols / 75)));
@@ -1223,7 +1257,7 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
         const lw = pen.width(label, f_num);
         T(Math.min(p.x0 + p.cols - lw, Math.max(p.x0, x - lw / 2)), ySeq - 17, label, f_num, INK3);
       }
-      pieceBoxes.push({ panel: P.indexOf(p), left: p.x0, right: p.x0 + p.cols, from: q.from, to: q.to, top: pieceY, bottom: height });
+      pieceBoxes.push({ panel: viewOf(q), index: m.pieces.indexOf(q), left: p.x0, right: p.x0 + p.cols, from: q.from, to: q.to, top: pieceY, bottom: height });
     });
     const cell = (k: number, i: number, yy: number, letter: string, strong: boolean): void => {
       const cw = wide[k];

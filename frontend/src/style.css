@@ -146,7 +146,8 @@ canvas.pick { cursor: pointer; }
 .figure[hidden] { display: none; }
 .figure-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
 .figure-btns { display: flex; gap: 6px; flex: none; }
-.figure-stage { position: relative; touch-action: pan-y; user-select: none; cursor: crosshair; }
+.figure-scroll { overflow-x: auto; }
+.figure-stage { width: max-content; min-width: 100%; position: relative; touch-action: pan-y; user-select: none; cursor: crosshair; }
 .figure-stage.grab { cursor: grabbing; }
 .figure-stage canvas { display: block; pointer-events: none; }
 .fig-line { position: absolute; width: 1px; background: rgba(24, 28, 33, .45); pointer-events: none; }
