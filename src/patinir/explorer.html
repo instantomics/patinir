@@ -160,13 +160,16 @@
       padding: 2px;
     }
     #stage {
-      overflow-x: auto;
+      overflow: auto;
+      overscroll-behavior-x: contain;
+      overflow-anchor: none;
     }
     #stage > svg {
       display: block;
       width: 100%;
       height: auto;
-      touch-action: pan-y;
+      touch-action: pan-x pan-y;
+      -webkit-touch-callout: none;
       cursor: crosshair;
       user-select: none;
       -webkit-user-select: none;
@@ -250,8 +253,25 @@
     #editor .actions button {color:#006e65;font-size:12px}
     #editor .item button:not([aria-pressed=true]) {color:#4b6273}
     @media(max-width:700px) { #base {display:none} #state{font-size:0} #scaleChoice {width:118px;margin-left:0} }
-    @media(max-width:490px) { #scaleChoice {width:87px;font-size:12px;padding:0 2px} #choose {width:76px} .tools button {width:27px} #edit {padding:0 3px} }
-    @media(max-width:390px) { #scaleChoice {width:72px} #choose {width:61px} .tools button {width:25px} }
+    @media(max-width:490px) {
+      #scaleChoice {width:118px;font-size:12px;padding:0 2px}
+      #choose {width:74px;padding:0 3px;font-size:12px}
+      .tools button {width:27px}
+      #edit {padding:0 3px}
+    }
+    @media(max-width:395px) {
+      #scaleChoice {width:111px;font-size:11.5px}
+      #choose {width:65px}
+      .tools button {width:25px}
+    }
+    @media(max-width:360px) {
+      #choose {width:61px}
+      .tools button {width:24px}
+    }
+    @media(max-width:350px) {
+      #scaleChoice {width:88px}
+      .tools button {width:23px}
+    }
   </style>
   <main>
     <header>
@@ -307,6 +327,7 @@
         <footer><button id="reset">Reset view</button><button popovertarget="editor" popovertargetaction="hide">Done</button></footer>
       </aside>
       <aside id="help" popover>
+        <p><b>Touch</b> · Swipe to pan, pinch to zoom, tap to pin. Hold for half a second and drag to select a range.</p>
         <p id="scaleHelp" hidden>Shared axes compare windows directly. Local axes show each window’s range above the curves. Symlog compresses larger signals. Percentages always use the original counts.</p>
         <p><b>Edit</b> shows or hides columns, tracks and genes. Pin a gene to give its label priority. Hiding an element keeps shared genomic windows intact.</p>
         <p><b>Hover</b> to trace a base. <b>Click</b> to pin it or <b>drag</b> to select a range.</p>
@@ -326,7 +347,7 @@
     <div
       id="stage"
       tabindex="0"
-      aria-label="Genomic viewer. Choose an element or click a base, then use left and right arrows to move along the gene."
+      aria-label="Genomic viewer. Swipe to pan, pinch to zoom, tap to pin, or hold and drag to select. Arrow keys move one base."
     >
       __FIGURE__
     </div>
@@ -612,22 +633,157 @@ $("range").onclick = () => {
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 $("clear").onclick = clearAll;
-$("zoom").onclick = () => {
-  zoom = !zoom;
-  svg.style.minWidth = zoom ? D.width + "px" : "min(1060px, " + D.width + "px)";
+const stage = $("stage");
+function setZoom(width, limitHeight) {
+  // Resizing the SVG keeps the guide, hit testing and labels in the same
+  // coordinate system. Bound the scroll area during a pinch so it also
+  // works in a notebook frame that automatically fits the document height.
+  stage.style.maxHeight = limitHeight ? limitHeight + "px" : "";
+  svg.style.minWidth = width + "px";
+  zoom = width > Math.max(stage.clientWidth, Math.min(1060, D.width)) + 1;
   $("zoom").setAttribute("aria-pressed", String(zoom));
   $("zoom").title = zoom ? "Fit to width" : "Enlarge";
   $("zoom").setAttribute("aria-label", $("zoom").title);
   $("plus").style.display = zoom ? "none" : "";
+}
+$("zoom").onclick = () => {
+  const centre = (stage.scrollLeft + stage.clientWidth / 2) / svg.getBoundingClientRect().width;
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const width = zoom ? (touch ? 0 : Math.min(1060, D.width)) : D.width;
+  setZoom(width, touch && !zoom ? stage.clientHeight : null);
+  let fraction = centre;
   if (selected) {
     const p = selected.end;
     const r = D.peaks.find((r) => inside(r, p)) || root;
-    $("stage").scrollLeft =
-      (at(r, p + 0.5) * svg.getBoundingClientRect().width) / D.width - $("stage").clientWidth / 2;
+    fraction = at(r, p + 0.5) / D.width;
   }
+  stage.scrollLeft = fraction * svg.getBoundingClientRect().width - stage.clientWidth / 2;
 };
+
+// Let the browser handle ordinary swipes, including momentum and scrolling
+// the parent page. Take over only after a hold or when a second finger lands.
+function installTouchGestures() {
+  let gesture = null;
+  let timer;
+  const distance = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  const mid = (a, b) => ({
+    x: (a.clientX + b.clientX) / 2,
+    y: (a.clientY + b.clientY) / 2,
+  });
+
+  function cancel() {
+    clearTimeout(timer);
+    if (gesture?.kind === "range") {
+      drag = null;
+      render();
+    }
+    gesture = null;
+  }
+
+  function beginPinch(a, b) {
+    const rect = svg.getBoundingClientRect();
+    const point = mid(a, b);
+    gesture = {
+      kind: "pinch",
+      distance: Math.max(1, distance(a, b)),
+      width: rect.width,
+      height: stage.clientHeight,
+      x: (point.x - rect.left) / rect.width,
+      y: (point.y - rect.top) / rect.height,
+    };
+  }
+
+  function pinch(a, b) {
+    const point = mid(a, b);
+    const width = clamp(
+      (gesture.width * distance(a, b)) / gesture.distance,
+      stage.clientWidth,
+      Math.max(D.width * 2, stage.clientWidth * 2),
+    );
+    setZoom(width, gesture.height);
+    const rect = svg.getBoundingClientRect();
+    // Offset by the change at the midpoint, including two-finger panning.
+    stage.scrollLeft += rect.left + rect.width * gesture.x - point.x;
+    stage.scrollTop += rect.top + rect.height * gesture.y - point.y;
+  }
+
+  function extend(finger) {
+    // Stay on the original zoom level when the finger strays vertically.
+    const p = getPosition({ clientX: finger.clientX, clientY: gesture.start.clientY });
+    if (p != null && drag && p !== drag.end) {
+      drag.end = p;
+      render();
+    }
+  }
+
+  function start(e) {
+    cancel();
+    if (e.touches.length === 2) {
+      if (e.cancelable) e.preventDefault();
+      beginPinch(...e.touches);
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    const finger = e.touches[0];
+    const p = getPosition(finger);
+    gesture = { kind: "tap", start: finger, position: p };
+    if (p == null) return;
+    timer = setTimeout(() => {
+      if (gesture?.kind !== "tap") return;
+      gesture.kind = "range";
+      drag = { start: p, end: p };
+      hover = null;
+      render();
+    }, 450);
+  }
+
+  function move(e) {
+    if (!gesture || !e.touches.length) return;
+    if (gesture.kind === "pinch" && e.touches.length === 2) {
+      if (e.cancelable) e.preventDefault();
+      pinch(...e.touches);
+    } else if (gesture.kind === "range" && e.touches.length === 1) {
+      if (e.cancelable) e.preventDefault();
+      extend(e.touches[0]);
+    } else if (gesture.kind === "tap" && distance(gesture.start, e.touches[0]) > 7) {
+      cancel();
+    }
+  }
+
+  function end(e) {
+    if (!gesture) return;
+    clearTimeout(timer);
+    const finger = e.changedTouches[0];
+    if (gesture.kind === "pinch") {
+      // Near the original zoom a few pixels of overflow would capture
+      // the next vertical swipe instead of scrolling the surrounding page.
+      if (stage.scrollHeight - stage.clientHeight < 24) stage.style.maxHeight = "";
+    } else if (gesture.kind === "range" && drag) {
+      extend(finger);
+      selected = drag;
+      drag = null;
+      render();
+    } else if (gesture.kind === "tap" && distance(gesture.start, finger) <= 7) {
+      if (gesture.position == null) clearAll();
+      else pin(gesture.position);
+    }
+    // A finger lifted after a pinch must never become a tap.
+    gesture = null;
+  }
+
+  svg.addEventListener("touchstart", start, { passive: false });
+  svg.addEventListener("touchmove", move, { passive: false });
+  svg.addEventListener("touchend", end);
+  svg.addEventListener("touchcancel", cancel);
+  svg.addEventListener("contextmenu", (e) => {
+    if (gesture || e.pointerType === "touch") e.preventDefault();
+  });
+  window.addEventListener("blur", cancel);
+}
+installTouchGestures();
 let pending = 0;
 svg.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return;
   if (selected && !drag) return;
   const p = getPosition(e);
   if (drag) {
@@ -639,13 +795,15 @@ svg.addEventListener("pointermove", (e) => {
       render();
     });
 });
-svg.addEventListener("pointerleave", () => {
+svg.addEventListener("pointerleave", (e) => {
+  if (e.pointerType === "touch") return;
   if (!selected && !drag) {
     hover = null;
     render();
   }
 });
 svg.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "touch") return;
   if (e.button !== 0) return;
   const p = getPosition(e);
   if (p == null) {
@@ -657,6 +815,7 @@ svg.addEventListener("pointerdown", (e) => {
   render();
 });
 svg.addEventListener("pointerup", (e) => {
+  if (e.pointerType === "touch") return;
   if (drag) {
     const pos = getPosition(e);
     if (pos != null) drag.end = pos;
@@ -665,7 +824,8 @@ svg.addEventListener("pointerup", (e) => {
     render();
   }
 });
-svg.addEventListener("pointercancel", () => {
+svg.addEventListener("pointercancel", (e) => {
+  if (e.pointerType === "touch") return;
   hover = drag = null;
   render();
 });

@@ -287,7 +287,9 @@ cd frontend && npm install && npm run build      # writes src/patinir/web
 For an ordered set of non-overlapping panels and one DNA detail per named element,
 `patinir.explorer` exports the same proportional drawing as HTML or SVG. Several
 elements may share one panel. Hover to trace a base, click to pin, drag a range
-or use the arrow keys. The HTML runs offline.
+or use the arrow keys. On a touchscreen, swipe to pan and pinch to zoom around
+the point between your fingers. Tap to pin a base. Hold for half a second and
+drag to select a range. The HTML runs offline.
 
 ```python
 from patinir.model import model
