@@ -63,7 +63,7 @@ dev = [
 
 [tool.setuptools.package-data]
 "patinir.web" = ["*.html", "assets/*"]
-"patinir" = ["draw.js", "fonts/*"]
+"patinir" = ["draw.js", "explorer.html", "fonts/*"]
 
 [tool.setuptools_scm]
 fallback_version = "0.0.1.dev0"

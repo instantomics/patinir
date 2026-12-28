@@ -281,3 +281,42 @@ uv venv && uv pip install -e ".[dev]"
 .venv/bin/python -m pytest -q && .venv/bin/ruff check src tests
 cd frontend && npm install && npm run build      # writes src/patinir/web
 ```
+
+### A portable figure with a linked cursor
+
+For an ordered set of non-overlapping panels and one DNA detail per named element,
+`patinir.explorer` exports the same proportional drawing as HTML or SVG. Several
+elements may share one panel. Hover to trace a base, click to pin, drag a range
+or use the arrow keys. The HTML runs offline.
+
+```python
+from patinir.model import model
+from patinir.explorer import render
+
+m = model(project, gene, figure="combined", bins=3600)
+# sequence covers m["context"] in transcription order, including gaps between panels.
+fig = render(m, sequence=sequence, comparisons=[
+    dict(track="atac", groups=["a", "b"], title="ATAC", labels=["A", "B"], limits=[5])
+])
+fig.save("locus.html")
+fig.save("locus.svg")
+```
+
+Define windows, merges, comparisons and statistics in your analysis script.
+All offsets are zero-based, half-open and relative to the TSS in transcription order.
+Optional inputs to `render` include
+
+- `scale_breaks=[3]` starts a new scale at the fourth panel. Supply two limits per
+  comparison in that case. Its optional `changes` maps element names to signed percentages.
+- `conservation=dict(name="Score", label="alignment", bin=25, scores=scores)`
+  takes one signed value per context base. Use `None` for missing bases.
+- `links=dict(labels=["RNA", "Odds ratio"], data=[dict(a=300, b=500, label="1.7")])`
+  connects supplied intervals to the TSS.
+- `profiles=dict(title="Tn5", labels=["A", "B"], rows=["Day 1"], limit=1, data=data)`
+  maps each element name in `data` to `dict(a=..., b=..., profile=..., counts=...)`.
+  Supply two arrays per row in label order, one value per base in the interval.
+  Counts are optional and used only for the readout.
+- `theme=dict(accent="#00766f", window_colors={1: "#654487"}, alternatives=0.28)`
+  sets the default and per-panel colours and opacity of alternative PWM letters.
+  Only use trusted HTML for optional `notes_html`. An expandable section with
+  `id="links"` enables the link evidence button.
