@@ -73,3 +73,19 @@ def test_profiles():
     m["panels"][1] = (30, 90)
     with pytest.raises(ValueError, match="disjoint"):
         render(m, sequence="ACGT" * 35)
+
+
+def test_gene_lanes():
+    from patinir.explorer import _gene_rows
+
+    genes = [
+        {"name": name, "opened": i == 0, "a": a, "b": b, "forward": i % 2 == 0}
+        for i, (name, a, b) in enumerate(
+            [("Target", 0, 200), ("Antisense", 180, 260), ("Nearby", 261, 270), ("Far", 600, 800)]
+        )
+    ]
+    for detail in (False, True):
+        rows = {g["name"]: row for g, row, _, _ in _gene_rows(genes, lambda x: x, 0, 850, detail=detail)}
+        assert rows["Target"] == rows["Far"] == 0
+        assert rows["Antisense"] != rows["Target"]
+        assert rows["Antisense"] != rows["Nearby"]

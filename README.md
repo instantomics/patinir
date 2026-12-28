@@ -318,5 +318,4 @@ Optional inputs to `render` include
   Counts are optional and used only for the readout.
 - `theme=dict(accent="#00766f", window_colors={1: "#654487"}, alternatives=0.28)`
   sets the default and per-panel colours and opacity of alternative PWM letters.
-  Only use trusted HTML for optional `notes_html`. An expandable section with
-  `id="links"` enables the link evidence button.
+  Only use trusted HTML for optional `notes_html`.

@@ -3,6 +3,9 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>__TITLE__</title>
   <style>
+    html {
+      scrollbar-gutter: stable;
+    }
     * {
       box-sizing: border-box;
     }
@@ -10,84 +13,146 @@
       margin: 0;
       color: #192e40;
       font:
-        14px/1.45 system-ui,
+        13px/1.45 system-ui,
         sans-serif;
       background: #fff;
     }
     main {
       max-width: 2200px;
       margin: auto;
-      padding: 0 12px 24px;
+      padding: 0 10px 12px;
     }
     header {
       position: sticky;
       top: 0;
       z-index: 10;
       background: #fff;
-      border-bottom: 1px solid #c8d9dc;
+      border-bottom: 1px solid #d5e0e4;
       margin-bottom: 8px;
-      padding: 8px 0;
-    }
-    .tools,
-    .live,
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
     }
     .tools {
-      justify-content: space-between;
-    }
-    .tools strong {
-      font-size: 15px;
-      margin-right: 5px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 0;
+      border-bottom: 1px solid #e4eced;
     }
     button,
     select {
-      background: white;
-      color: #193e4b;
-      border: 1px solid #b4c8ce;
-      border-radius: 5px;
-      padding: 5px 10px;
-      font: inherit;
+      background: transparent;
+      color: #244553;
+      border: 1px solid transparent;
+      border-radius: 6px;
       cursor: pointer;
-      min-height: 32px;
+      height: 32px;
+      font: inherit;
     }
-    button:hover,
+    button {
+      display: inline-grid;
+      place-items: center;
+      width: 34px;
+      padding: 0;
+      flex: none;
+    }
+    button svg {
+      width: 19px;
+      height: 19px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    button:enabled:hover,
     select:hover {
-      background: #edf6f5;
+      background: #e9f4f3;
+      color: #006e65;
     }
     button:focus-visible,
     select:focus-visible,
     #stage:focus-visible {
       outline: 2px solid #00766f;
     }
+    button:disabled,
+    input:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+    button[aria-pressed="true"] {
+      background: #d9eeeb;
+      color: #006e65;
+    }
+    #choose {
+      width: 142px;
+      border-color: #ccdadd;
+      padding: 0 7px;
+      font-weight: 600;
+      text-overflow: ellipsis;
+    }
+    #base {
+      margin: 0;
+      min-width: 40px;
+      width: clamp(60px, 16vw, 220px);
+      accent-color: #00766f;
+      cursor: pointer;
+    }
+    .separator {
+      height: 20px;
+      border-left: 1px solid #d5e0e4;
+      margin: 0 5px;
+    }
     #state {
-      color: #006c64;
-      font-weight: 650;
-    }
-    #loc {
-      font-variant-numeric: tabular-nums;
-      font-weight: 620;
-    }
-    .live {
-      margin-top: 7px;
-      min-height: 25px;
-      gap: 10px;
-      font-size: 13px;
-      font-variant-numeric: tabular-nums;
-    }
-    .hint,
-    small {
-      color: #4b6273;
+      margin-left: auto;
+      color: #00766f;
+      font-weight: 600;
+      white-space: nowrap;
       font-size: 12px;
     }
+    #zoom {
+      margin-left: 6px;
+    }
+    #help {
+      position: fixed;
+      inset: 48px 12px auto auto;
+      margin: 0;
+      padding: 14px 18px;
+      max-width: min(360px, 92vw);
+      border: 1px solid #c8d9dc;
+      border-radius: 8px;
+      box-shadow: 0 3px 16px #163c4520;
+      color: inherit;
+    }
+    #help p {
+      margin: 0 0 7px;
+    }
+    #help p:last-child {
+      margin: 0;
+    }
+    /* No layout shifts as the pointer crosses elements or the gaps between them. */
+    .live {
+      display: grid;
+      grid-template-columns: 26em 160px 10em minmax(0, 1fr);
+      grid-auto-rows: 26px;
+      height: 30px;
+      align-content: center;
+      gap: 0 10px;
+      font-variant-numeric: tabular-nums;
+      color: #4b6273;
+    }
+    .live span {
+      min-width: 0;
+      white-space: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      line-height: 26px;
+    }
+    #loc {
+      font-weight: 600;
+      color: #192e40;
+    }
     #dna {
-      font: 600 14px/1.5 monospace;
+      font: 600 14px/26px monospace;
       letter-spacing: 1.6px;
-      color: #54717c;
-      white-space: pre;
     }
     mark {
       color: white;
@@ -96,12 +161,10 @@
     }
     #stage {
       overflow-x: auto;
-      outline: none;
     }
-    svg {
+    #stage > svg {
       display: block;
       width: 100%;
-      min-width: 1060px;
       height: auto;
       touch-action: pan-y;
       cursor: crosshair;
@@ -111,151 +174,110 @@
     #guide {
       pointer-events: none;
     }
-    .note {
-      border-top: 1px solid #c8d9dc;
-      padding: 10px 0;
-      display: flex;
-      gap: 20px;
-      justify-content: space-between;
-      align-items: center;
-    }
-    details {
-      margin-top: 7px;
-      max-width: 1180px;
-    }
-    summary {
-      cursor: pointer;
-      color: #006c64;
-      font-weight: 650;
-    }
-    p {
-      margin: 8px 0 12px;
-    }
-    a {
-      color: #03675f;
-    }
-    table {
-      border-collapse: collapse;
-      font-size: 13px;
-      font-variant-numeric: tabular-nums;
-    }
-    th,
-    td {
-      text-align: left;
-      padding: 5px 18px 5px 0;
-      border-bottom: 1px solid #e0e8ed;
-    }
-    #cut {
-      color: #425767;
-    }
-    #base {
-      accent-color: #00766f;
-      width: 104px;
-    }
-    @media (max-width: 1250px) {
-      .hint {
-        display: none;
-      }
+    @media (max-width: 1240px) {
       .live {
-        gap: 4px 10px;
-      }
-      .tools strong {
-        display: none;
-      }
-      header {
-        padding-top: 4px;
-      }
-      main {
-        padding: 0 6px;
-      }
-    }
-
-    /* The readout changes during pointer motion. Keep the plot origin and
-   every control in a fixed slot, even when numbers or labels grow. */
-    html {
-      scrollbar-gutter: stable;
-    }
-    #state {
-      display: inline-block;
-      width: 5.7em;
-    }
-    #choose {
-      width: 156px;
-      text-overflow: ellipsis;
-    }
-    button:disabled,
-    input:disabled {
-      opacity: 0.48;
-      cursor: default;
-    }
-    .live {
-      display: grid;
-      grid-auto-rows: 24px;
-      grid-template-columns: 26em 156px 10em minmax(0, 1fr);
-      height: 26px;
-      gap: 0 10px;
-    }
-    .live > span {
-      display: block;
-      min-width: 0;
-      white-space: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      line-height: 24px;
-    }
-    #loc:only-child {
-      grid-column: 1/-1;
-    }
-    .live.idle #loc {
-      grid-column: 1/-1;
-    }
-    .live.idle span:not(#loc) {
-      display: none;
-    }
-    @media (max-width: 1320px) {
-      .live {
-        height: 50px;
-        grid-template-columns: 26em 156px minmax(0, 1fr);
+        height: 54px;
+        grid-template-columns: 26em 160px minmax(0, 1fr);
       }
       #cut {
         grid-column: 1/-1;
       }
     }
-    @media (max-width: 680px) {
+    @media (max-width: 690px) {
       .live {
-        height: 72px;
-        grid-template-columns: 156px minmax(0, 1fr);
+        height: 80px;
+        grid-template-columns: 160px minmax(0, 1fr);
       }
       #loc {
         grid-column: 1/-1;
+      }
+      #state {
+        font-size: 0;
+      }
+      .tools {
+        gap: 0;
+      }
+      #choose {
+        width: 110px;
+      }
+      .separator {
+        margin: 0 2px;
+      }
+      main {
+        padding: 0 4px;
+      }
+    }
+    @media (max-width: 460px) {
+      #base,
+      .separator {
+        display: none;
+      }
+      #zoom {
+        margin-left: 0;
+      }
+      #choose {
+        width: 94px;
+      }
+      button {
+        width: 31px;
       }
     }
   </style>
   <main>
     <header>
-      <div class="tools">
-        <div class="row">
-          <strong>__TITLE__</strong>
-          <select id="choose" aria-label="Select an element">
-            <option value="">Select motif…</option>
-          </select>
-          <button id="prev" title="Previous base" aria-label="Previous base">←</button
-          ><input
-            id="base"
-            aria-label="Position within the selected window"
-            type="range"
-            min="0"
-            max="8"
-            value="4"
-          /><button id="next" title="Next base" aria-label="Next base">→</button>
-          <button id="range" disabled>Whole motif</button><button id="clear">Clear</button
-          ><span id="state"></span>
-        </div>
-        <span class="hint">Hover to trace · Click to pin · Drag a range · Esc to clear</span>
-        <div class="row">
-          <button id="zoom">Enlarge</button><button id="evidence">Link evidence</button>
-        </div>
+      <div class="tools" role="group" aria-label="Genomic navigation">
+        <select id="choose" aria-label="Select motif" title="Select motif">
+          <option value="">Motif</option>
+        </select>
+        <button id="prev" title="Previous base (←)" aria-label="Previous base">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <input
+          id="base"
+          aria-label="Position within the selected window"
+          type="range"
+          min="0"
+          max="8"
+          value="4"
+        />
+        <button id="next" title="Next base (→)" aria-label="Next base">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+        </button>
+        <div class="separator"></div>
+        <button id="range" title="Select whole motif" aria-label="Select whole motif" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 4H3v16h3M18 4h3v16h-3M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3" />
+          </svg>
+        </button>
+        <button id="clear" title="Clear selection (Esc)" aria-label="Clear selection">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6" /></svg>
+        </button>
+        <span id="state" role="status"></span>
+        <button id="zoom" title="Enlarge" aria-label="Enlarge" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10" cy="10" r="7" />
+            <path d="M15 15l6 6M7 10h6" />
+            <path id="plus" d="M10 7v6" />
+          </svg>
+        </button>
+        <button title="How to navigate" aria-label="How to navigate" popovertarget="help">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.5 9a2.5 2.5 0 1 1 4.1 2c-1 .7-1.6 1-1.6 2.5M12 17v.1" />
+          </svg>
+        </button>
       </div>
+      <aside id="help" popover>
+        <p><b>Hover</b> to trace a base. <b>Click</b> to pin it or <b>drag</b> to select a range.</p>
+        <p>
+          Choose a motif and use the slider or arrow keys to step through bases. The bracket button selects
+          the whole motif.
+        </p>
+        <p>
+          Shift + arrow extends a selection. Esc clears it. Coordinates are one-based and inclusive. DNA
+          follows the gene’s direction.
+        </p>
+      </aside>
       <div class="live">
         <span id="loc"></span><span id="dna"></span><span id="score"></span><span id="cut"></span>
       </div>
@@ -268,24 +290,13 @@
       __FIGURE__
     </div>
     __NOTES__
-    <details>
-      <summary>How to read the tracks and the cursor</summary>
-      <p>
-        Each fan follows a genomic interval into the next magnification. Hovering uses the exact position at
-        the displayed resolution. Select an element to trace its central base through every level. The
-        slider moves through the detail window. Whole motif selects the full sequence. A guide ends where a
-        base is outside the next displayed interval. Drag to select an interval. Arrow keys move by one
-        base. Shift plus an arrow extends a selection. The coordinate readout uses one-based inclusive
-        coordinates and displays DNA in the direction of transcription.
-      </p>
-    </details>
   </main>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id),
   D = JSON.parse($("data").textContent),
-  svg = document.querySelector("svg");
+  svg = document.querySelector("#stage > svg");
 svg.style.minWidth = Math.min(1060, D.width) + "px";
 const guide = document.createElementNS(svg.namespaceURI, "g");
 guide.id = "guide";
@@ -450,12 +461,12 @@ function band(lo, hi) {
 }
 function render() {
   const sel = drag || selected || hover;
-  document.querySelector(".live").classList.toggle("idle", !sel);
-  $("state").textContent = drag ? "Selecting" : selected ? "Pinned" : hover ? "Tracing" : "";
+  $("clear").disabled = !(selected || drag);
+  $("state").textContent = drag ? "Selecting" : selected ? "Pinned" : "";
   if (!sel) {
     guide.innerHTML = "";
     $("choose").value = "";
-    $("loc").textContent = "Choose an element to trace a motif through every zoom level.";
+    $("loc").textContent = D.chrom + " · " + fmt(D.ctx[1] - D.ctx[0]) + " bp";
     for (let id of ["score", "dna", "cut"]) $(id).textContent = "";
     $("range").disabled = $("base").disabled = true;
     return;
@@ -511,20 +522,16 @@ function render() {
     const totals = q.counts.map((c) => c.reduce((a, b) => a + b, 0)),
       s = q.counts.map((c) => c.slice(l - q.a, h - q.a).reduce((a, b) => a + b, 0));
     const part = (k) => s[k] + "/" + totals[k] + " vs " + s[k + 1] + "/" + totals[k + 1];
+    $("cut").title = (n > 1 ? "Selected" : "Motif") + " cuts / cuts in " + (q.b - q.a) + " bp";
     $("cut").textContent =
-      (n > 1 ? "Selected" : "Motif") +
-      " / " +
-      (q.b - q.a) +
-      " bp cuts · " +
+      "Cuts · " +
       D.conditions.join(" vs ") +
       " · " +
       D.profiles.map((v, k) => v + "  " + part(2 * k)).join("  ·  ");
-  } else
-    $("cut").textContent = q
-      ? ""
-      : levels[1].some((r) => inside(r, p))
-        ? "Outside the motif detail"
-        : "Overview only";
+  } else {
+    $("cut").textContent = "";
+    $("cut").title = "";
+  }
 }
 function pin(p, anchor = p) {
   selected = { start: anchor, end: p };
@@ -563,12 +570,16 @@ $("clear").onclick = clearAll;
 $("zoom").onclick = () => {
   zoom = !zoom;
   svg.style.minWidth = zoom ? D.width + "px" : "min(1060px, " + D.width + "px)";
-  $("zoom").textContent = zoom ? "Fit" : "Enlarge";
-};
-if (!$("links")) $("evidence").hidden = true;
-$("evidence").onclick = () => {
-  $("links").open = true;
-  $("links").scrollIntoView({ block: "end" });
+  $("zoom").setAttribute("aria-pressed", String(zoom));
+  $("zoom").title = zoom ? "Fit to width" : "Enlarge";
+  $("zoom").setAttribute("aria-label", $("zoom").title);
+  $("plus").style.display = zoom ? "none" : "";
+  if (selected) {
+    const p = selected.end;
+    const r = D.peaks.find((r) => inside(r, p)) || root;
+    $("stage").scrollLeft =
+      (at(r, p + 0.5) * svg.getBoundingClientRect().width) / D.width - $("stage").clientWidth / 2;
+  }
 };
 let pending = 0;
 svg.addEventListener("pointermove", (e) => {
@@ -614,7 +625,7 @@ svg.addEventListener("pointercancel", () => {
   render();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
+  if (e.key === "Escape" && !$("help").matches(":popover-open")) {
     clearAll();
     return;
   }

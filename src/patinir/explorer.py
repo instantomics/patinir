@@ -183,6 +183,42 @@ def render(
     return Explorer(svg, layout, title or m["gene"], notes_html)
 
 
+def _gene_rows(genes, scale, low, high, *, detail=False):
+    """Keep exon spans, arrows and labels together in the first free row.
+
+    Repack at each scale. A gene clipped to the edge of a detail panel gets
+    a label only when its transcription start is visible there.
+    """
+    occupied = []
+    order = sorted(genes, key=lambda g: (not g["opened"], g["a"] - g["b"], g["a"]))
+    for g in order:
+        start, stop = max(low, g["a"]), min(high, g["b"])
+        if start >= stop:
+            continue
+        x1, x2 = scale(start), scale(stop)
+        tss = g["a"] if g["forward"] else g["b"]
+        name = g["name"]
+        if detail:
+            label = name if low <= tss < high else ""
+        else:
+            label = name + " →" if g["forward"] else "← " + name
+        # Reserve a generous advance for italic and bold glyphs and extra
+        # room for the strand arrow. Never move a label into a neighbour.
+        half = sum(15 if c in "WwMm" else 11 for c in label) / 2
+        if detail and 2 * half > scale(high) - scale(low):
+            label, half = "", 0
+        centre = min(scale(high) - half, max(scale(low) + half, (x1 + x2) / 2))
+        left, right = min(x1, centre - half), max(x2, centre + half)
+        for row, intervals in enumerate(occupied):
+            if all(right + 12 <= a or left >= b + 12 for a, b in intervals):
+                break
+        else:
+            row = len(occupied)
+            occupied.append([])
+        occupied[row].append((left, right))
+        yield g, row, centre, label
+
+
 def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, links):
     ink, muted, light = "#192e40", "#4b6273", "#c7d2da"
     red, blue, trackColor = theme["red"], theme["blue"], theme["links"]
@@ -375,30 +411,27 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
         )
         line(x, 21, x, 28, ink if k == 0 else muted)
     genes = [g for g in m["genes"] if g["a"] < hi and g["b"] > lo]
-    locations = spread(
-        [
-            (u((max(lo, g["a"]) + min(hi, g["b"])) / 2), 10 * len(g["name"]) + 29, i)
-            for i, g in enumerate(genes)
-        ]
-    )
-    for i, g in enumerate(genes):
-        gene(g, u, lo, hi, 42)
-        name = g["name"]
+    last_row = 0
+    for g, row, centre, label in _gene_rows(genes, u, lo, hi):
+        last_row = max(last_row, row)
+        y = 42 + 37 * row
+        gene(g, u, lo, hi, y)
         text(
-            locations[i],
-            62,
-            name + " →" if g["forward"] else "← " + name,
+            centre,
+            y + 20,
+            label,
             15,
             ink if g["opened"] else muted,
             700 if g["opened"] else 400,
             "middle",
             True,
         )
+    link_y = 148 + 37 * last_row
     if links:
         for k, label in enumerate(links["labels"]):
-            text(10, 100 + k * 19, label, 13 if k else 15, muted if k else ink, 400 if k else 700)
+            text(10, link_y - 48 + k * 19, label, 13 if k else 15, muted if k else ink, 400 if k else 700)
         origin = u(0)
-        text(origin - 15, 140, m["gene"], 14, trackColor, 700, "end", True)
+        text(origin - 15, link_y - 8, m["gene"], 14, trackColor, 700, "end", True)
         ordered = sorted(links["data"], key=lambda l: abs(l["a"] + l["b"]))
         for i, link in enumerate(ordered):
             if not lo <= link["a"] < link["b"] <= hi or not lo <= 0 < hi:
@@ -406,16 +439,29 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
             left, right = u(link["a"]), u(link["b"])
             centre = (left + right) / 2
             h = 46 + 80 * i / max(1, len(ordered) - 1)
-            path(f"M{origin} 148 Q{(centre + origin) / 2} {148 - h} {centre} 148", "none", trackColor, 2)
-            rect(left, 144, right - left, 8, trackColor)
+            path(
+                f"M{origin} {link_y} Q{(centre + origin) / 2} {link_y - h} {centre} {link_y}",
+                "none",
+                trackColor,
+                2,
+            )
+            rect(left, link_y - 4, right - left, 8, trackColor)
             side = 1 if centre >= origin else -1
-            text(centre + side * 9, 143, link["label"], 14, trackColor, 700, "start" if side == 1 else "end")
+            text(
+                centre + side * 9,
+                link_y - 5,
+                link["label"],
+                14,
+                trackColor,
+                700,
+                "start" if side == 1 else "end",
+            )
             for q in details:
                 if link["a"] <= q["lo"] and q["hi"] <= link["b"]:
                     size = 10 * len(link["label"]) + 16
-                    hit(centre + side * (size / 2 - 5), 140, size, 32, q)
+                    hit(centre + side * (size / 2 - 5), link_y - 8, size, 32, q)
                     break
-    bar = 199 if links else 109
+    bar = link_y + (51 if links else -39)
     top = bar + 77
     layout["rows"].append([20, bar])
     maps = []
@@ -461,22 +507,22 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
     for x in (11, 11 + step * scale):
         line(x, top + 57, x, top + 65, ink)
     text(20 + step * scale, top + 65, f"{scale:g} bp", 12, muted)
+    gene_bottom = top + 64
     for j, (a, b) in enumerate(spans):
         xp = maps[j]
-        for g in genes:
-            gene(g, xp, a, b, top + 64)
+        for g, row, centre, label in _gene_rows(genes, xp, a, b, detail=True):
+            y = top + 64 + row * 39
+            gene_bottom = max(gene_bottom, y)
+            gene(g, xp, a, b, y)
             tss = g["a"] if g["forward"] else g["b"]
-            if a < tss < b:
+            if a <= tss < b:
                 x = xp(tss)
                 sign = 1 if g["forward"] else -1
-                line(x, top + 52, x, top + 69, ink, 1.5)
-                path(
-                    f"M{x} {top + 50}h{sign * 10}l{-4 * sign} -3m{4 * sign} 3l{-4 * sign} 3", "none", ink, 1.4
-                )
-                if (xp(b) - x if sign > 0 else x - xp(a)) > 10 * len(g["name"]) + 16:
-                    text(
-                        x + sign * 14, top + 56, g["name"], 13, ink, 700, "start" if sign > 0 else "end", True
-                    )
+                line(x, y - 11, x, y + 4, ink, 1.5)
+                path(f"M{x} {y - 11}h{sign * 10}l{-4 * sign} -3m{4 * sign} 3l{-4 * sign} 3", "none", ink, 1.4)
+                if label:
+                    text(centre, y + 17, label, 13, ink, 700, "middle", True)
+                    gene_bottom = max(gene_bottom, y + 17)
     centers = []
     for q in details:
         j = q["panel"]
@@ -497,7 +543,7 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
                 rect(x, y, 10, 10, col)
             text(x + 15, y + 10, label, 12.5 if stroke else 13.5, col, 700)
 
-    y = top + 91
+    y = gene_bottom + 21
     by_id = {t["id"]: t for t in m["tracks"]}
     for k, row in enumerate(comparisons):
         t = by_id[row["track"]]
@@ -649,12 +695,6 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
         text(10, baseline + 16, conservation["label"], 13, muted)
         for dy, lab in [(-20, "+2"), (20, "−2")]:
             text(104, baseline + dy + 4, lab, 12, muted, 400, "end")
-    if m["logos"]:
-        for ty, alpha, keytext in [(fb + 11, 1, "Match"), (fb + 32, faded, "Other")]:
-            out(
-                f'<path d="{glyphs["A"]}" fill="{bases["A"]}" fill-opacity="{alpha}" fill-rule="evenodd" transform="matrix(12,0,0,15,10,{ty - 14})"/>'
-            )
-            text(29, ty, keytext, 13, muted)
     text(10, dna_top + 18, "Element", 14, muted)
     text(10, dna_top + 39, "Sequence", 15, ink, 700)
     for k, row in enumerate(m["logos"]):
