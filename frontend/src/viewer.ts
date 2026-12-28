@@ -14,7 +14,7 @@ import { svgPen } from "./svg";
 type Hit = { kind: "context" | "panel" | "piece"; i: number; box: Placed };
 
 /** what a figure says beside its stretches, passed on as it was asked */
-const KEPT = ["overview", "show", "effect", "logos"];
+const KEPT = ["overview", "show", "effect", "logos", "proportional"];
 const MIN = { context: 400, panel: 60, piece: 8 };
 const ZOOM = 1.6;
 /** open stretches side by side: a base takes a tenth of a pixel at most, so few of them are not blown up */
@@ -652,6 +652,7 @@ export function viewer(want: URLSearchParams, project: ProjectInfo): void {
     const only = m.logos.filter((l) => !rowed.includes(l.id)).map((l) => l.name);
     if (only.length) said.logos = only;
     if (m.effect) said.effect = true;
+    if (m.proportional) said.proportional = true;
     return said;
   };
   $("keep-btn").onclick = () => {

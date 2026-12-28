@@ -154,7 +154,7 @@ def _per_track(project: Project, text: str, number: bool = False) -> dict | None
 
 def _said(project: Project, *, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
           effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "", named: str = "",
-          motifs: str = "", open: bool = False) -> dict:
+          motifs: str = "", open: bool = False, proportional: bool = False) -> dict:
     """What an address says of a figure (``view=a,b;c,d&context=…&overview=1+2,3&…``), as ``model`` and
     ``picture.draw`` take it; tracks are named by their id or their place."""
     views = _stretches("view", view)
@@ -167,7 +167,7 @@ def _said(project: Project, *, view: str = "", context: str = "", dna: str = "",
         "effect": effect, "logos": [m.strip() for m in logos.split(",") if m.strip()][:6] or None,
         "ref": _per_track(project, ref), "draw": _per_track(project, draw), "full": _per_track(project, scale, number=True),
         "figure": named or None, "motifs": [m.strip() for m in motifs.split(",") if m.strip()][:12] or None,
-        "open": open}
+        "open": open, "proportional": proportional}
 
 
 def figure_model(project: Project, gene: str, *, bins: int = 1000, pad: float = 0.5, **said) -> dict:
@@ -283,11 +283,11 @@ def create_router(project_of: Callable[..., Project], *, frame_ancestors: str | 
     @router.get("/api/model")
     def get_model(gene: str, view: str = "", context: str = "", dna: str = "", overview: str = "", show: str = "",
                   effect: bool = False, logos: str = "", ref: str = "", draw: str = "", scale: str = "",
-                  bins: int = 1000, pad: float = 0.5, figure: str = "", motifs: str = "", open: bool = False,
+                  bins: int = 1000, pad: float = 0.5, figure: str = "", motifs: str = "", open: bool = False, proportional: bool = False,
                   project: Project = ProjectDep) -> dict:
         return figure_model(project, gene, view=view, context=context, dna=dna, overview=overview, show=show,
                             effect=effect, logos=logos, ref=ref, draw=draw, scale=scale, named=figure, bins=bins, pad=pad,
-                            motifs=motifs, open=open)
+                            motifs=motifs, open=open, proportional=proportional)
 
     @router.get("/api/search")
     def get_search(q: str = Query(""), project: Project = ProjectDep) -> list[dict]:

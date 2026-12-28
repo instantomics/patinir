@@ -39,6 +39,7 @@ def test_many_windows_and_sequences(tmp_path, strand):
     dna = [(a + 20, a + 35) for a, _ in windows]
     dna.insert(1, (80, 95))
     v.figure("all", views=windows, dna=dna)
+    v.figure("scaled", views=[(0, 100), (200, 400), (500, 800)], proportional=True)
     saved = v.save("multi", tmp_path)
     p = Project.from_file(saved)
     p.genome = genome
@@ -51,6 +52,10 @@ def test_many_windows_and_sequences(tmp_path, strand):
         )
         assert len(out["panels"]) == n
         assert [(q["from"], q["to"]) for q in out["pieces"]] == dna[: n + 1]
+    assert figure_model(p, "Abc1", named="scaled")["proportional"]
+    _, scaled = svg(p, "Abc1", figure="scaled", width=900)
+    widths = [item["right"] - item["left"] for item in scaled["panels"]]
+    np.testing.assert_allclose(widths, np.arange(1, 4) * widths[0], atol=1)
     m = model(p, "Abc1", figure="all")
     assert [q["panel"] for q in m["pieces"]] == [0, *range(11)]
     for q, (a, b) in zip(m["pieces"], dna, strict=True):

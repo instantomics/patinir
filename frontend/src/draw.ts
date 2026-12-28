@@ -80,7 +80,7 @@ export interface Model {
   logos: { id: string; name: string; sites: [number, number][][]; chances: number[][] }[];
   effect: boolean; sequence: boolean;
   /** the views are the gene's open stretches, laid end to end */
-  joined: boolean;
+  joined: boolean; proportional: boolean;
   /** the chosen motifs' sites over each view: [from, to, how strong (0 to 1)] */
   sites: { id: string; name: string; panels: [number, number, number][][] }[];
   /** where the bases that count are, over each view (0 to 1 a column) */
@@ -312,7 +312,16 @@ export function drawingWidth(m: Model, width: number): number {
   if (m.joined) return width;
   const n = m.panels.length;
   const extras = m.pieces.length - new Set(m.pieces.map(q => q.panel)).size;
-  return Math.max(width, 151 + n * 112 + (n - 1) * PANEL_GAP + extras * (112 + DNA_GAP));
+  const fixed = 151 + (n - 1) * PANEL_GAP;
+  const ordinary = Math.max(width, fixed + n * 112 + extras * (112 + DNA_GAP));
+  if (!m.proportional || !n) return ordinary;
+  // Make even the shortest span legible when feasible. Bound the total
+  // canvas for extreme ratios, keeping one scale rather than inflating short peaks.
+  const bp = m.panels.map(([a, b]) => b - a);
+  const counts = bp.map(() => 0);
+  for (const q of m.pieces) counts[q.panel]++;
+  const pxPerBase = Math.max(...bp.map((size, i) => (96 + Math.max(0, counts[i] - 1) * (96 + DNA_GAP)) / size));
+  return Math.max(ordinary, Math.min(15000, fixed + Math.ceil(pxPerBase * bp.reduce((s, v) => s + v, 0))));
 }
 
 /** Draw a place. Answers where its parts are (in the drawing's own units), for whoever points at it. */
@@ -341,16 +350,18 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     return best;
   };
   let P: P[];
-  if (m.joined) {
+  if (m.joined || m.proportional) {
     // open stretches end to end: each as wide as it is long, a narrow gap between two
-    const gap = 5;
+    const gap = m.joined ? 5 : between;
     const sum = spans.reduce((u, [a, b]) => u + (b - a), 0) || 1;
     const k = Math.min((total - gap * (spans.length - 1)) / sum, how.most ?? Infinity);
     let x = G;
-    P = spans.map(([a, b]) => {
-      const cols = Math.max(1, Math.round((b - a) * k));
-      const p = { a, b, x0: Math.round(x), cols, of: holds(a, b) };
-      x += cols + gap;
+    P = spans.map(([a, b], i) => {
+      const x0 = Math.round(x);
+      x += (b - a) * k;
+      const cols = Math.max(1, Math.round(x) - x0);
+      const p = { a, b, x0, cols, of: m.joined ? holds(a, b) : i };
+      x += gap;
       return p;
     });
   } else {
@@ -646,8 +657,12 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
     const parent = P[viewOf(q)];
     const siblings = pieces.filter(other => other.panel === q.panel);
     const gap = Math.min(DNA_GAP, parent.cols / (2 * siblings.length));
-    const cols = (parent.cols - gap * (siblings.length - 1)) / siblings.length;
-    return { parent, cols, x0: parent.x0 + siblings.indexOf(q) * (cols + gap) };
+    const slot = (parent.cols - gap * (siblings.length - 1)) / siblings.length;
+    const start = parent.x0 + siblings.indexOf(q) * (slot + gap);
+    // Keep short motifs near their genomic site in broad proportional panels.
+    const cols = m.proportional ? Math.min(slot, (q.to - q.from) * 13) : slot;
+    const centre = xp(parent, (q.from + q.to) / 2);
+    return { parent, cols, x0: Math.max(start, Math.min(start + slot - cols, centre - cols / 2)) };
   });
   const pieceY = height;
   const perBase = pieces.find((q) => q.values)?.values ?? null;
@@ -1250,12 +1265,17 @@ export function draw(pen: Pen, m: Model, how: How): Layout {
       fan(xa, xb, pieceY, p.x0, p.x0 + p.cols, pieceY + PFAN);
       const ticks = Math.max(2, Math.min(9, Math.floor(p.cols / 75)));
       const every = [10, 20, 50, 100, 200].find((k2) => n / k2 <= ticks) ?? 200;
+      let last = -Infinity;
       for (let r = Math.ceil(q.from / every) * every; r < q.to; r += every) {
         const x = p.x0 + (r - q.from + 0.5) * cw;
         pen.line([[x, ySeq - 4], [x, ySeq]], INK3, 1);
         const label = r === 0 ? "TSS" : `${r > 0 ? "+" : "−"}${Math.abs(r).toLocaleString("en-US")}`;  // to the base: these are bases
         const lw = pen.width(label, f_num);
-        T(Math.min(p.x0 + p.cols - lw, Math.max(p.x0, x - lw / 2)), ySeq - 17, label, f_num, INK3);
+        const tx = Math.min(p.x0 + p.cols - lw, Math.max(p.x0, x - lw / 2));
+        if (tx >= last + 4 && lw <= p.cols) {
+          T(tx, ySeq - 17, label, f_num, INK3);
+          last = tx + lw;
+        }
       }
       pieceBoxes.push({ panel: viewOf(q), index: m.pieces.indexOf(q), left: p.x0, right: p.x0 + p.cols, from: q.from, to: q.to, top: pieceY, bottom: height });
     });

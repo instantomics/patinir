@@ -120,10 +120,10 @@ def figure_how(project: Project, gene: str, said: dict) -> dict:
         # as they were said (positions, or a region's name): ``model`` counts them from the gene's start
         return _listed(value) or []
 
-    unknown = set(said) - {"gene", "context", "views", "view", "dna", "overview", "show", "logos", "effect", "motifs"}
+    unknown = set(said) - {"gene", "context", "views", "view", "dna", "overview", "show", "logos", "effect", "motifs", "proportional"}
     if unknown:
         raise ValueError(f"a figure does not take {', '.join(sorted(unknown))}")
-    how: dict[str, Any] = {"effect": bool(said.get("effect"))}
+    how: dict[str, Any] = {"effect": bool(said.get("effect")), "proportional": bool(said.get("proportional"))}
     if said.get("views") or said.get("view"):
         how["view"] = stretches(said.get("views") or said["view"])
     if said.get("context"):
@@ -185,7 +185,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
           draw: dict[str, str] | None = None, full: dict[str, float] | None = None, annotations: list[dict] | None = None,
           context=None, dna=None, overview=None, show: list[str] | None = None, effect: bool = False,
           logos: list[str] | None = None, figure: str | dict | None = None, bins: int = 1000, pad: float = 0.0,
-          motifs: list[str] | None = None, open: bool = False) -> dict:
+          motifs: list[str] | None = None, open: bool = False, proportional: bool = False) -> dict:
     """A place of a project as the drawing code takes it. What may be said is what a figure may
     say (``picture.draw``): ``view`` (one stretch or several), ``context``, ``overview``, ``show``,
     ``dna``, ``logos``, ``effect``, or ``figure`` (one the project keeps by name); ``ref``, ``draw``
@@ -210,6 +210,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         logos = logos if logos is not None else own.get("logos")
         motifs = motifs if motifs is not None else own.get("motifs")
         effect = effect or own["effect"]
+        proportional = proportional or own["proportional"]
     where = locus_of(project, gene)
     tss, strand, chrom = int(where["tss"]), int(where["strand"]), where["chrom"]
     window = (float(min(where["window"])), float(max(where["window"])))
@@ -494,7 +495,7 @@ def model(project: Project, gene: str, *, view=None, ref: dict[str, str] | None 
         on_pieces[:0] = rows_on_dna
 
     return {"gene": where["gene"]["name"], "chrom": chrom, "tss": tss, "strand": strand, "genome": project.genome.name,
-            "window": list(window), "context": [ca, cb], "opens": opens, "joined": joined, "sites": site_rows,
+            "window": list(window), "context": [ca, cb], "opens": opens, "joined": joined, "proportional": proportional, "sites": site_rows,
             "counts": counts, "starts": starts,
             # the named regions of this chromosome: drawn with their names in every drawing
             "regions": [{"name": name, "label": r["label"], **dict(zip("ab", sorted((rel(r["start"] - 1), rel(r["end"]))), strict=True))}

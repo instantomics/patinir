@@ -124,6 +124,9 @@ place in every view of that gene; a genome without genes takes the first track's
 ### Several peaks and DNA details in one figure
 
 Pass the ordered intervals in `views` and the sequence intervals in `dna`.
+Set `proportional=True` in `view.figure(...)` to give the panels one shared
+bp scale. A 2 kb interval then occupies twice the width of a 1 kb interval.
+By default the panels have equal widths where space permits.
 A figure accepts up to 120 explicit views and 120 DNA intervals. Wide figures
 scroll horizontally in the viewer. Exports include all columns. If two views
 overlap, the DNA goes to the view with the greatest overlap, then the nearest
