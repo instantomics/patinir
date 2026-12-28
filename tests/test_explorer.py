@@ -123,6 +123,15 @@ def test_scale_choices():
     assert fig.layout["modes"] == ["Local", "Shared"]
     assert 'data-variant="1"' in fig.html and 'data-variant="1"' not in fig.svg
     assert "0–2" in fig.svg and "0–4" in fig.svg
+    # The local scale label shares the panel with the full-height profile.
+    # A peak at the left edge moves the label to the opposite corner.
+    panel = m["tracks"][0]["panels"][0]
+    panel.update(at=pack([-20, 0, 40]), open=pack([2, 1, 1, 1, 0, 0]), n=3)
+    compact = render(m, sequence="ACGT" * 35, comparisons=[row])
+    root = ElementTree.fromstring(compact.svg)
+    label = next(t for t in root.iter() if t.text == "0–2")
+    assert label.get("text-anchor") == "end"
+    assert compact.layout["height"] == fig.layout["height"]
     assert _axis_fraction(1, 4) == 0.25
     assert _axis_fraction(1, 4, 0.5) == pytest.approx(0.5)
     assert _axis_fraction(-1, 4, 0.5) == pytest.approx(-0.5)

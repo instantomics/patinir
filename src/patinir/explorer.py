@@ -378,6 +378,20 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
         out("</g>")
         path(curve(x, a), "none", "#7a8995", 1.25)
         path(curve(x, b), "none", ink, 1.05)
+        return x, np.minimum(a, b)
+
+    def range_label(panel, ceiling, x, upper, top):
+        # Keep the label on the left unless the other corner gives a tall
+        # peak more room. Include the segments crossing both label edges.
+        label = f"0–{ceiling:g}"
+        pad = 8 + 7 * len(label)
+        l, r = panel["x"], panel["x2"]
+        left = upper[: np.searchsorted(x, l + pad) + 1].min()
+        right = upper[max(0, np.searchsorted(x, r - pad) - 1) :].min()
+        flip = left < top + 12 and right > left
+        out('<g paint-order="stroke" stroke="#f1f4f6" stroke-width="2.5" stroke-linejoin="round">')
+        text(r - 4 if flip else l + 4, top + 9, label, 11, muted, 400, "end" if flip else "start")
+        out("</g>")
 
     def leftaxis(y, h, limit, start, constant=None, ticks=()):
         x = start - 7
@@ -645,22 +659,22 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
         columns = (groups.index(first), groups.index(second))
         changes = row.get("changes")
         choices = list(row.get("scales", {}).values()) or [row]
-        h = 96 if row.get("scales") or row.get("symlog") else (69 if changes else 54)
+        h = 80 if row.get("scales") or row.get("symlog") else (69 if changes else 54)
         mark = len(items)
         text(10, y + 7, row["title"], 14 if len(row["title"]) < 16 else 13.5, ink, 700)
         if row.get("subtitle"):
             text(10, y + 26, row["subtitle"], 13, muted)
         legend(y + (38 if row.get("subtitle") else 21), row["labels"])
         if row.get("unit"):
-            text(10, y + 84, row["unit"], 12, muted)
+            text(10, y + (66 if row.get("subtitle") else 51), row["unit"], 12, muted)
         for mode, settings in enumerate(choices):
             start = len(items)
             constant = settings.get("symlog")
             ticks = settings.get("ticks", ())
             local = settings.get("local", False)
-            if h >= 96:
-                label = ("local " if local else "") + ("symlog" if constant else "linear")
-                text(10, y + 66, label, 13, muted)
+            if constant:
+                text(10, y + (80 if row.get("subtitle") else 66), "symlog", 12, muted)
+            corners = []
             for j, r in enumerate(layout["peaks"]):
                 if local:
                     limit = settings["limits"][j]
@@ -670,18 +684,15 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
                     leftaxis(y, h, limit, r["x"], constant, ticks)
                     wrap(axes, axis=j)
                 panel_start = len(items)
-                # The inset reserves space for the local range above the curves.
-                inset = 16 if local else 0
                 rect(r["x"], y - 3, r["x2"] - r["x"], h + 3, "#f1f4f6")
-                if local:
-                    text(r["x"] + 5, y + 10, f"0–{limit:g}", 12.5, muted, 700)
-                    line(r["x"], y + inset, r["x2"], y + inset, "#d1dce3", 0.8)
                 for tick in ticks:
-                    ty = y + h - (h - inset) * _axis_fraction(tick, limit, constant)
+                    ty = y + h - h * _axis_fraction(tick, limit, constant)
                     line(r["x"], ty, r["x2"], ty, "#d1dce3", 0.8)
-                draw_pair(
-                    t, j, maps[j], y + h, h - inset, limit, columns, f"track{k}panel{j}mode{mode}", constant
+                x, upper = draw_pair(
+                    t, j, maps[j], y + h, h, limit, columns, f"track{k}panel{j}mode{mode}", constant
                 )
+                if local:
+                    corners.append((j, r, limit, x, upper))
                 line(r["x"], y + h, r["x2"], y + h, "#8b9aa4", 0.8)
                 wrap(panel_start, panel=j)
             for i, q in enumerate(details):
@@ -689,11 +700,15 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
                 j = q["panel"]
                 reg = q["reg"]
                 x1, x2 = maps[j](reg["a"]), maps[j](reg["b"])
-                begin = y + 16 if local else y - 3
+                begin = y - 3
                 rect(x1, begin, x2 - x1, y + h - begin, color(j), 0.075)
                 for edge in (x1, x2):
                     line(edge, begin, edge, y + h, color(j), 0.85, 0.42)
                 wrap(elem, panel=j, element=i)
+            for j, r, limit, x, upper in corners:
+                label_start = len(items)
+                range_label(r, limit, x, upper, y)
+                wrap(label_start, panel=j)
             if len(choices) > 1:
                 anchor = f'<g data-comparison="{k}" data-variant="0">'
                 wrap(start, comparison=k, variant=mode)
@@ -718,8 +733,9 @@ def _draw(m, layout, width, theme, comparisons, blocks, conservation, profiles, 
                 wrap(elem, panel=q["panel"], element=i)
         key = "track" + str(k)
         wrap(mark, y, track=key)
-        band(key, row["title"], y, h + (39 if changes else 19))
-        y += h + (39 if changes else 19)
+        spacing = h + (33 if changes else 17)
+        band(key, row["title"], y, spacing)
+        y += spacing
 
     def score_bar(x, y, w, val, unit):
         if val is not None:
